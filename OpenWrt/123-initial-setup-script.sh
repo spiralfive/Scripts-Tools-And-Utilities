@@ -428,7 +428,7 @@ fi
 
 if [ "$INSTALL_MWAN3_NOTIFY" = "y" ]; then
     if wget -qO /etc/mwan3.user \
-        'https://gist.githubusercontent.com/spiralfive/857596935a1e519f9362eb9eefe4c5f2/raw/423e85d6745b94c028912285e2d36f6fbd240c19/gistfile1.txt'; then
+        'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/mwan3-hass-notification.sh'; then
         chmod 0755 /etc/mwan3.user
         echo "Installed mwan3 notification script at /etc/mwan3.user."
     else
@@ -448,7 +448,7 @@ fi
 
 if [ "$INSTALL_USB_BACKUP" = "y" ]; then
     if wget -qO /root/backup_usb.sh \
-        'https://gist.githubusercontent.com/spiralfive/2bf8e2d3635394bfcbc5d141d3ec8d34/raw/7652a61c46a72eca63ee43323f1f5151ed6411e4/gistfile1.txt'; then
+        'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/usb-backup.sh'; then
         chmod 0755 /root/backup_usb.sh
 
         /root/backup_usb.sh

@@ -1,5 +1,7 @@
 #!/bin/sh
 
+# TODO modify this to accept the webhook url and the action as arguments, so it can be run from cron with different values.
+
 # ACTION and INTERFACE are provided by mwan3 as environment variables.
 
 HA="http://10.0.0.42:8123/api/webhook"
