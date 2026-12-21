@@ -1,8 +1,8 @@
 #!/bin/sh
 # 
-# TODO: add wget command to download and run this script from a fresh OpenWrt install, so it can be run in one step.
+# RUN COMMAND:
+# wget -qO /tmp/123-initial-setup-script.sh 'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/123-initial-setup-script.sh' && chmod 0755 /tmp/123-initial-setup-script.sh && /tmp/123-initial-setup-script.sh
 #
-# OpenWrt 25 setup: hostname, mwan3-nft failover, Footstrap theme, Tailscale,
 # VLAN trunking on lan1-3, and an isolated IoT network (VLAN 10) with its own
 # DHCP range, firewall zone and SSID.
 #
