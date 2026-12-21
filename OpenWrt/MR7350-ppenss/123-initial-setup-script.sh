@@ -425,6 +425,8 @@ uci -q delete dhcp.iot || true
 uci set dhcp.iot=dhcp
 uci set dhcp.iot.interface='iot'
 uci set dhcp.iot.dhcpv4='server'
+uci set dhcp.iot.ignore='0'
+uci set dhcp.iot.dynamicdhcp='1'
 uci set dhcp.iot.start="$IOT_DHCP_START"
 uci set dhcp.iot.limit="$IOT_DHCP_LIMIT"
 uci set dhcp.iot.leasetime="$IOT_DHCP_LEASE"
@@ -453,8 +455,7 @@ uci set firewall.iot_dhcp=rule
 uci set firewall.iot_dhcp.name='Allow-DHCP-IoT'
 uci set firewall.iot_dhcp.src='iot'
 uci set firewall.iot_dhcp.proto='udp'
-uci set firewall.iot_dhcp.src_port='67-68'
-uci set firewall.iot_dhcp.dest_port='67-68'
+uci set firewall.iot_dhcp.dest_port='67'
 uci set firewall.iot_dhcp.family='ipv4'
 uci set firewall.iot_dhcp.target='ACCEPT'
 
@@ -638,5 +639,11 @@ uci commit wireless
 /etc/init.d/tailscale enable
 /etc/init.d/firewall enable
 
-echo "Setup complete. Reboot to apply all changes."
+# Apply the network and Wi-Fi changes now rather than waiting for a reboot.
+/etc/init.d/network reload
+/etc/init.d/firewall reload
+/etc/init.d/dnsmasq restart
+/sbin/wifi reload
+
+echo "Setup complete. Network, firewall, DHCP, and Wi-Fi changes have been applied."
 exit 0
