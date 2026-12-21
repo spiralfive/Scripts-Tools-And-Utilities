@@ -53,6 +53,41 @@ IOT_SSID="${IOT_SSID:-IoTNetwork}"
 IOT_KEY="${IOT_KEY:-123DefaultPasword}"
 ROOT_PASSWORD="${ROOT_PASSWORD:-}"
 
+apk update
+
+# ===========================================================================
+# 1. Install mwan3-nft (not in official feed, use community script)
+# ===========================================================================
+if [ ! -f /etc/init.d/mwan3 ]; then
+    cd /tmp || exit 1
+    wget -qO mwan3-nft-update.sh \
+        https://gist.githubusercontent.com/jamesmacwhite/7f6463ae7b307692c26a81be5cddbdcf/raw/70088070644b1a95222f14d2f4b86d6bf7fdec32/mwan3-nft-update.sh
+    chmod +x mwan3-nft-update.sh
+    ./mwan3-nft-update.sh
+fi
+
+# ===========================================================================
+# 2. Install luci-theme-footstrap
+# ===========================================================================
+apk add luci-theme-footstrap 2>/dev/null || {
+    # If official feed does not have it, use author's install script
+    wget -qO- https://raw.githubusercontent.com/VizzleTF/luci-theme-footstrap/main/install.sh | sh
+}
+
+# ===========================================================================
+# 3. Set Footstrap as default theme
+# ===========================================================================
+uci set luci.themes.Footstrap='/luci-static/footstrap'
+uci set luci.main.mediaurlbase='/luci-static/footstrap'
+rm -f /tmp/luci-indexcache*
+
+# ===========================================================================
+# 4. Install Tailscale and patch memory parameters
+# ===========================================================================
+if ! command -v tailscale >/dev/null 2>&1; then
+    apk add tailscale
+fi
+
 if [ -t 0 ]; then
     printf 'LAN IP address (ex: 10.0.0.1) [%s]: ' "$LAN_IP"; read -r _v; [ -n "$_v" ] && LAN_IP="$_v"
     printf 'LAN netmask (ex: 255.255.252.0) [%s]: ' "$LAN_NETMASK"; read -r _v; [ -n "$_v" ] && LAN_NETMASK="$_v"
@@ -72,40 +107,6 @@ fi
 # Set the root password if one was provided
 if [ -n "$ROOT_PASSWORD" ]; then
     (printf '%s\n%s\n' "$ROOT_PASSWORD" "$ROOT_PASSWORD") | passwd root
-fi
-
-# ===========================================================================
-# 1. Install mwan3-nft (not in official feed, use community script)
-# ===========================================================================
-if [ ! -f /etc/init.d/mwan3 ]; then
-    cd /tmp || exit 1
-    wget -qO mwan3-nft-update.sh \
-        https://gist.githubusercontent.com/jamesmacwhite/7f6463ae7b307692c26a81be5cddbdcf/raw/70088070644b1a95222f14d2f4b86d6bf7fdec32/mwan3-nft-update.sh
-    chmod +x mwan3-nft-update.sh
-    ./mwan3-nft-update.sh
-fi
-
-# ===========================================================================
-# 2. Install luci-theme-footstrap
-# ===========================================================================
-apk update
-apk add luci-theme-footstrap 2>/dev/null || {
-    # If official feed does not have it, use author's install script
-    wget -qO- https://raw.githubusercontent.com/VizzleTF/luci-theme-footstrap/main/install.sh | sh
-}
-
-# ===========================================================================
-# 3. Set Footstrap as default theme
-# ===========================================================================
-uci set luci.themes.Footstrap='/luci-static/footstrap'
-uci set luci.main.mediaurlbase='/luci-static/footstrap'
-rm -f /tmp/luci-indexcache*
-
-# ===========================================================================
-# 4. Install Tailscale and patch memory parameters
-# ===========================================================================
-if ! command -v tailscale >/dev/null 2>&1; then
-    apk add tailscale
 fi
 
 apk add luci-app-advanced-reboot
