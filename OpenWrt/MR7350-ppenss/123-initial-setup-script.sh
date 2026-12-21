@@ -22,6 +22,20 @@ IOT_DHCP_START="100"
 IOT_DHCP_LIMIT="150"
 IOT_DHCP_LEASE="12h"
 
+USE_MWAN3="${USE_MWAN3:-}"
+if [ -z "$USE_MWAN3" ] && [ -t 0 ]; then
+    printf 'Use mwan3 for multiple WANs? [y/N]: '
+    read -r _v
+    case "${_v:-n}" in
+        y|Y|yes|YES) USE_MWAN3="y" ;;
+        *) USE_MWAN3="n" ;;
+    esac
+fi
+case "${USE_MWAN3:-n}" in
+    y|Y|yes|YES) USE_MWAN3="y" ;;
+    *) USE_MWAN3="n" ;;
+esac
+
 # ===========================================================================
 # 0. Set device name and prompt for network/wireless settings
 # ===========================================================================
@@ -58,7 +72,7 @@ apk update
 # ===========================================================================
 # 1. Install mwan3-nft (not in official feed, use community script)
 # ===========================================================================
-if [ ! -f /etc/init.d/mwan3 ]; then
+if [ "$USE_MWAN3" = "y" ] && [ ! -f /etc/init.d/mwan3 ]; then
     # mwan3 requires ip-full. OpenWrt can leave ip-tiny installed and the
     # two ip implementations conflict, so replace the tiny variant first.
     if apk info -e ip-tiny >/dev/null 2>&1; then
@@ -131,6 +145,7 @@ apk add kmod-fs-ext4
 apk add kmod-fs-exfat
 apk add e2fsprogs
 apk add luci-app-tailscale-community
+apk add nano
 
 TS_INIT="/etc/init.d/tailscale"
 if [ -f "$TS_INIT" ]; then
@@ -193,6 +208,7 @@ uci set firewall.lan_tailscale.dest='tailscale'
 # ===========================================================================
 # 5. Configure secondary WAN: wanb (IPv4) and wanb6 (IPv6, disabled)
 # ===========================================================================
+if [ "$USE_MWAN3" = "y" ]; then
 uci -q delete network.wanb || true
 uci set network.wanb=interface
 uci set network.wanb.device="$WANB_DEV"
@@ -239,7 +255,15 @@ uci set mwan3.globals.bypass_network='100.64.0.0/10'
 uci -q delete mwan3.iot_restricted_rule || true
 uci set mwan3.iot_restricted_rule=rule
 uci set mwan3.iot_restricted_rule.enabled='1'
-uci set mwan3.iot_restricted_rule.src_ip='192.168.10.0/24'
+IOT_CALC=$(ipcalc.sh "$IOT_IP" "$IOT_NETMASK" 2>/dev/null)
+IOT_NETWORK=$(printf '%s\n' "$IOT_CALC" | sed -n 's/^NETWORK=//p')
+IOT_PREFIX=$(printf '%s\n' "$IOT_CALC" | sed -n 's/^PREFIX=//p')
+if [ -n "$IOT_NETWORK" ] && [ -n "$IOT_PREFIX" ]; then
+    IOT_CIDR="${IOT_NETWORK}/${IOT_PREFIX}"
+else
+    IOT_CIDR="$IOT_IP/32"
+fi
+uci set mwan3.iot_restricted_rule.src_ip="$IOT_CIDR"
 uci set mwan3.iot_restricted_rule.family='ipv4'
 uci set mwan3.iot_restricted_rule.use_policy='iot_wan_only'
 uci set mwan3.iot_restricted_rule.sticky='0'
@@ -362,6 +386,21 @@ uci set mwan3.default_rule_v6.dest_ip='::/0'
 uci set mwan3.default_rule_v6.family='ipv6'
 uci set mwan3.default_rule_v6.use_policy='wan_only'
 uci set mwan3.default_rule_v6.sticky='1'
+else
+    # No multi-WAN setup: remove stale secondary-WAN and mwan3 configuration.
+    uci -q delete network.wanb || true
+    uci -q delete network.wanb6 || true
+    uci -q delete mwan3 || true
+    i=0
+    while uci -q get "firewall.@zone[$i]" >/dev/null; do
+        if [ "$(uci -q get "firewall.@zone[$i].name")" = "wan" ]; then
+            uci -q del_list "firewall.@zone[$i].network=wanb" || true
+            break
+        fi
+        i=$((i + 1))
+    done
+    uci set network.wan.metric='0' 2>/dev/null || true
+fi
 
 # ===========================================================================
 # 8. Configure bridge and VLANs
@@ -493,6 +532,7 @@ for r in radio0 radio1; do
 done
 
 # Optional: add the mwan3 failover notification script.
+if [ "$USE_MWAN3" = "y" ]; then
 INSTALL_MWAN3_NOTIFY="${INSTALL_MWAN3_NOTIFY:-n}"
 if [ -t 0 ]; then
     printf 'Install the mwan3 failover notification script? [y/N]: '
@@ -510,6 +550,14 @@ if [ "$INSTALL_MWAN3_NOTIFY" = "y" ]; then
     else
         echo "Warning: unable to download the mwan3 notification script."
     fi
+fi
+else
+    rm -f /etc/mwan3.user
+    if [ -f /etc/init.d/mwan3 ]; then
+        /etc/init.d/mwan3 stop >/dev/null 2>&1 || true
+        /etc/init.d/mwan3 disable >/dev/null 2>&1 || true
+    fi
+    apk del mwan3 luci-app-mwan3 >/dev/null 2>&1 || true
 fi
 
 # Optional: install and run the USB backup script.
@@ -629,13 +677,17 @@ uci commit luci
 uci commit network
 uci commit dhcp
 uci commit firewall
-uci commit mwan3
+if [ "$USE_MWAN3" = "y" ]; then
+    uci commit mwan3
+fi
 uci commit wireless
 
 # ===========================================================================
 # 13. Enable services
 # ===========================================================================
-/etc/init.d/mwan3 enable
+if [ "$USE_MWAN3" = "y" ]; then
+    /etc/init.d/mwan3 enable
+fi
 /etc/init.d/tailscale enable
 /etc/init.d/firewall enable
 

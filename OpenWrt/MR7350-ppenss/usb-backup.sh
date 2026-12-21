@@ -11,10 +11,10 @@ DHCP_LEASES_FILE="$BACKUP_DIR/dhcp_static_leases.conf"
 
 # --- Mount Check ---
 # Check if USB backup directory is on a mounted filesystem
-if ! mountpoint -q /mnt/usb 2>/dev/null; then
-    echo "ERROR: /mnt/usb is not mounted. Logging to $FALLBACK_LOG and exiting." >> "$FALLBACK_LOG"
-    exit 1
-fi
+#if ! mountpoint -q /mnt/usb 2>/dev/null; then
+#    echo "ERROR: /mnt/usb is not mounted. Logging to $FALLBACK_LOG and exiting." >> "$FALLBACK_LOG"
+#    exit 1
+#fi
 
 # --- Setup Directories ---
 mkdir -p "$BACKUP_DIR" "$LOG_DIR"
