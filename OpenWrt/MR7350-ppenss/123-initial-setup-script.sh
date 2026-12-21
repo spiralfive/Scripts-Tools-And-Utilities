@@ -69,7 +69,7 @@ if [ ! -f /etc/init.d/mwan3 ]; then
     cd /tmp || exit 1
     wget -qO mwan3-nft-update.sh \
         https://gist.githubusercontent.com/jamesmacwhite/7f6463ae7b307692c26a81be5cddbdcf/raw/70088070644b1a95222f14d2f4b86d6bf7fdec32/mwan3-nft-update.sh
-    chmod +x mwan3-nft-update.sh
+    chmod +x ./mwan3-nft-update.sh
     ./mwan3-nft-update.sh -l
 fi
 
