@@ -108,6 +108,24 @@ if ! command -v tailscale >/dev/null 2>&1; then
     apk add tailscale
 fi
 
+apk add luci-app-advanced-reboot
+apk add https-dns-proxy
+apk add https-dns-proxy
+apk add luci-app-https-dns-proxy
+apk add zram-swap
+apk add ddns-scripts
+apk add ddns-scripts-cloudflare
+apk add ddns-scripts-services
+apk add luci-app-ddns
+apk add block-mount
+apk add kmod-usb3
+apk add kmod-usb-storage-uas
+apk add kmod-fs-ext4
+apk add kmod-fs-exfat
+apk add e2fsprogs
+apk add luci-app-tailscale-community
+
+
 TS_INIT="/etc/init.d/tailscale"
 if [ -f "$TS_INIT" ]; then
     if ! grep -q 'GOGC=10' "$TS_INIT"; then
