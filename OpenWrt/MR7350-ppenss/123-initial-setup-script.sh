@@ -59,6 +59,13 @@ apk update
 # 1. Install mwan3-nft (not in official feed, use community script)
 # ===========================================================================
 if [ ! -f /etc/init.d/mwan3 ]; then
+    # mwan3 requires ip-full. OpenWrt can leave ip-tiny installed and the
+    # two ip implementations conflict, so replace the tiny variant first.
+    if apk info -e ip-tiny >/dev/null 2>&1; then
+        apk del ip-tiny || exit 1
+        apk add ip-full || exit 1
+    fi
+
     cd /tmp || exit 1
     wget -qO mwan3-nft-update.sh \
         https://gist.githubusercontent.com/jamesmacwhite/7f6463ae7b307692c26a81be5cddbdcf/raw/70088070644b1a95222f14d2f4b86d6bf7fdec32/mwan3-nft-update.sh
