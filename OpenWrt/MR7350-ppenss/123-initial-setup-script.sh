@@ -211,6 +211,38 @@ uci set mwan3.globals.fwmark_rule_base='1100'
 uci set mwan3.globals.ipv6_routing='on'
 uci set mwan3.globals.bypass_network='100.64.0.0/10'
 
+# Restrict the complete IPv4 IoT subnet to the primary WAN.
+uci -q delete mwan3.iot_restricted_rule || true
+uci set mwan3.iot_restricted_rule=rule
+uci set mwan3.iot_restricted_rule.enabled='1'
+uci set mwan3.iot_restricted_rule.src_ip='192.168.10.0/24'
+uci set mwan3.iot_restricted_rule.family='ipv4'
+uci set mwan3.iot_restricted_rule.use_policy='iot_wan_only'
+uci set mwan3.iot_restricted_rule.sticky='0'
+
+# Send IPv4 HTTP/HTTPS traffic through the 75/25 weighted policy.
+uci -q delete mwan3.web_rule_v4 || true
+uci set mwan3.web_rule_v4=rule
+uci set mwan3.web_rule_v4.enabled='1'
+uci set mwan3.web_rule_v4.src_ip='0.0.0.0/0'
+uci set mwan3.web_rule_v4.dest_ip='0.0.0.0/0'
+uci set mwan3.web_rule_v4.proto='tcp'
+uci set mwan3.web_rule_v4.dest_port='80 443'
+uci set mwan3.web_rule_v4.family='ipv4'
+uci set mwan3.web_rule_v4.use_policy='web_75_25'
+uci set mwan3.web_rule_v4.sticky='0'
+
+# Send IPv6 HTTP/HTTPS traffic through the primary IPv6 WAN.
+uci -q delete mwan3.web_rule_v6 || true
+uci set mwan3.web_rule_v6=rule
+uci set mwan3.web_rule_v6.enabled='1'
+uci set mwan3.web_rule_v6.dest_ip='::/0'
+uci set mwan3.web_rule_v6.proto='tcp'
+uci set mwan3.web_rule_v6.dest_port='80 443'
+uci set mwan3.web_rule_v6.family='ipv6'
+uci set mwan3.web_rule_v6.use_policy='wan_only'
+uci set mwan3.web_rule_v6.sticky='0'
+
 # --- Interface tracking (add_list so both tracking IPs are kept) ---
 mwan3_iface() {
     # $1 = name, $2 = family, $3 / $4 = track IPs
@@ -244,6 +276,25 @@ mwan3_member() {
 mwan3_member wan_m1    wan    1
 mwan3_member wan6_m1   wan6   1
 mwan3_member wanb_m2   wanb   2
+# 75/25 weighted web traffic members
+mwan3_member wan_web_m3   wan    1
+uci set mwan3.wan_web_m3.weight='3'
+
+mwan3_member wanb_web_m1  wanb   1
+uci set mwan3.wanb_web_m1.weight='1'
+
+# IPv4 WAN-only policy for IoT traffic
+uci -q delete mwan3.iot_wan_only || true
+uci set mwan3.iot_wan_only=policy
+uci set mwan3.iot_wan_only.last_resort='unreachable'
+uci add_list mwan3.iot_wan_only.use_member='wan_m1'
+
+# 75/25 IPv4 web policy
+uci -q delete mwan3.web_75_25 || true
+uci set mwan3.web_75_25=policy
+uci set mwan3.web_75_25.last_resort='default'
+uci add_list mwan3.web_75_25.use_member='wan_web_m3'
+uci add_list mwan3.web_75_25.use_member='wanb_web_m1'
 
 # --- Policies: wan only, and wan-with-wanb failover (no load balancing) ---
 uci -q delete mwan3.wan_only || true
@@ -319,8 +370,15 @@ done
 uci set network.vlan_iot=bridge-vlan
 uci set network.vlan_iot.device='br-lan'
 uci set network.vlan_iot.vlan="$IOT_VLAN"
+
 for p in $LAN_DEV_PORTS; do
     uci add_list network.vlan_iot.ports="${p}:t"
+done
+
+# Apply the requested LAN address and attach LAN to VLAN 1.
+uci set network.lan.ipaddr="$LAN_IP"
+uci set network.lan.netmask="$LAN_NETMASK"
+uci set network.lan.device='br-lan.1'
 uci set network.lan.netmask="$LAN_NETMASK"
 
 # IoT interface on br-lan.<vlan>, separate subnet
@@ -337,14 +395,6 @@ uci set network.iot.netmask="$IOT_NETMASK"
 # LAN: advertise router as NTP server (option 42)
 uci -q delete dhcp.lan.dhcp_option || true
 uci add_list dhcp.lan.dhcp_option="42,${LAN_IP}"
-uci set network.iot.netmask="$IOT_NETMASK"
-
-# ===========================================================================
-# 9. DHCP
-# ===========================================================================
-# LAN: advertise router as NTP server (option 42)
-uci -q delete dhcp.lan.dhcp_option || true
-uci add_list dhcp.lan.dhcp_option='42,10.0.0.1'
 
 # IoT DHCP server
 uci -q delete dhcp.iot || true
@@ -496,14 +546,14 @@ if [ "$SETUP_FIREWALL" = "y" ]; then
 
     if [ -n "$SETUP_FIREWALL_HOSTNAME" ]; then
         if wget -qO /root/setup-firewall.sh \
-            'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/setup-firewall.sh'; then
+            'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/setup-firewall.sh'; then
             chmod 0755 /root/setup-firewall.sh
 
             /root/setup-firewall.sh "$SETUP_FIREWALL_HOSTNAME"
 
             mkdir -p /etc/crontabs
             touch /etc/crontabs/root
-            CRON_ENTRY="0 * * * * wget -qO /root/setup-firewall.sh 'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/setup-firewall.sh' >/dev/null 2>&1 && chmod 0755 /root/setup-firewall.sh && /root/setup-firewall.sh '$SETUP_FIREWALL_HOSTNAME' >/dev/null 2>&1"
+            CRON_ENTRY="0 * * * * wget -qO /root/setup-firewall.sh 'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/setup-firewall.sh' >/dev/null 2>&1 && chmod 0755 /root/setup-firewall.sh && /root/setup-firewall.sh '$SETUP_FIREWALL_HOSTNAME' >/dev/null 2>&1"
             if ! grep -Fqx "$CRON_ENTRY" /etc/crontabs/root; then
                 cat >>/etc/crontabs/root <<EOF
 
@@ -524,7 +574,27 @@ EOF
     fi
 fi
 
+# Download the boot script now and schedule it to refresh and run at reboot.
+if wget -qO /root/run-at-boot.sh \
+    'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/run-at-boot.sh'; then
+    chmod 0755 /root/run-at-boot.sh
 
+    mkdir -p /etc/crontabs
+    touch /etc/crontabs/root
+
+    BOOT_CRON_ENTRY="@reboot wget -qO /root/run-at-boot.sh 'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/run-at-boot.sh' >/dev/null 2>&1 && chmod 0755 /root/run-at-boot.sh && /root/run-at-boot.sh >/dev/null 2>&1"
+    if ! grep -Fqx "$BOOT_CRON_ENTRY" /etc/crontabs/root; then
+        cat >>/etc/crontabs/root <<EOF
+
+# Download and run the boot setup script after every reboot
+$BOOT_CRON_ENTRY
+EOF
+    fi
+
+    echo "Installed run-at-boot.sh and reboot cron entry."
+else
+    echo "Warning: unable to download /root/run-at-boot.sh."
+fi
 
 # ===========================================================================
 # 12. Commit everything (dhcp included)
