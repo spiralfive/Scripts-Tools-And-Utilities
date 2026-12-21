@@ -1,0 +1,16 @@
+Start tftpd64 - point it to the folder containing the image file
+
+Connect JTAG UART Cable to the serial pins - there is a Prolific driver from 2008 needed for the cable.
+
+With the ethernet ports facing you - the pins are GND - LEAVE EMPTY - RX - TX - LEAVE EMPTY.
+	With the current cable, that would be black, empty, green, white, empty. 
+
+Run these commands - changing the .img name if you need to. 
+
+	setenv image mr7350.img
+	setenv serverip 192.168.1.2
+	run flashimg
+	run flashimg2
+	reset
+
+From there - install the desired OpenWrt image
