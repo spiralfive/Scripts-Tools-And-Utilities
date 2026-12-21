@@ -4,10 +4,14 @@
 
 # Store in router at /usr/bin/update_wan_allow.sh
 
-# TODO: modify this to accept the ports and hostnames as arguments, so it can be run from cron with different values.
+# Usage: update_wan_allow.sh [HOSTNAME ...]
 
 # --- CONFIGURATION ---
-HOSTNAMES="rr.acld.cc pt.acld.cc"
+if [ "$#" -gt 0 ]; then
+    HOSTNAMES="$*"
+else
+    HOSTNAMES="rr.acld.cc pt.acld.cc"
+fi
 PORTS="80"
 SET_NAME="wan_allow_hosts"
 CHAIN_NAME="wan_allow_in"

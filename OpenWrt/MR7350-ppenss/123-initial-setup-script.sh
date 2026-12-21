@@ -1,5 +1,6 @@
 #!/bin/sh
-# /etc/uci-defaults/99-setup-mwan-tailscale-footstrap
+# 
+# TODO: add wget command to download and run this script from a fresh OpenWrt install, so it can be run in one step.
 #
 # OpenWrt 25 setup: hostname, mwan3-nft failover, Footstrap theme, Tailscale,
 # VLAN trunking on lan1-3, and an isolated IoT network (VLAN 10) with its own
@@ -428,7 +429,7 @@ fi
 
 if [ "$INSTALL_MWAN3_NOTIFY" = "y" ]; then
     if wget -qO /etc/mwan3.user \
-        'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/mwan3-hass-notification.sh'; then
+        'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/mwan3-hass-notification.sh'; then
         chmod 0755 /etc/mwan3.user
         echo "Installed mwan3 notification script at /etc/mwan3.user."
     else
@@ -439,7 +440,7 @@ fi
 # Optional: install and run the USB backup script.
 INSTALL_USB_BACKUP="${INSTALL_USB_BACKUP:-n}"
 if [ -t 0 ]; then
-    printf 'Install and run the USB configuration backup script? [y/N]: '
+    printf 'Install and run the USB configuration backup script? This will restore static DHCP as well. [y/N]: '
     read -r _v
     case "${_v:-n}" in
         y|Y|yes|YES) INSTALL_USB_BACKUP="y" ;;
@@ -448,7 +449,7 @@ fi
 
 if [ "$INSTALL_USB_BACKUP" = "y" ]; then
     if wget -qO /root/backup_usb.sh \
-        'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/usb-backup.sh'; then
+        'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/usb-backup.sh'; then
         chmod 0755 /root/backup_usb.sh
 
         /root/backup_usb.sh
@@ -475,6 +476,55 @@ EOF
         echo "Warning: unable to download the USB backup script."
     fi
 fi
+
+# Optional: download and run the firewall setup script, and keep it updated hourly.
+SETUP_FIREWALL="${SETUP_FIREWALL:-n}"
+if [ -t 0 ]; then
+    printf 'Install and run the firewall setup script? [y/N]: '
+    read -r _v
+    case "${_v:-n}" in
+        y|Y|yes|YES) SETUP_FIREWALL="y" ;;
+    esac
+fi
+
+if [ "$SETUP_FIREWALL" = "y" ]; then
+    SETUP_FIREWALL_HOSTNAME="${SETUP_FIREWALL_HOSTNAME:-}"
+    if [ -t 0 ] && [ -z "$SETUP_FIREWALL_HOSTNAME" ]; then
+        printf 'Enter the firewall hostname (ex: rr.acld.cc): '
+        read -r SETUP_FIREWALL_HOSTNAME
+    fi
+
+    if [ -n "$SETUP_FIREWALL_HOSTNAME" ]; then
+        if wget -qO /root/setup-firewall.sh \
+            'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/setup-firewall.sh'; then
+            chmod 0755 /root/setup-firewall.sh
+
+            /root/setup-firewall.sh "$SETUP_FIREWALL_HOSTNAME"
+
+            mkdir -p /etc/crontabs
+            touch /etc/crontabs/root
+            CRON_ENTRY="0 * * * * wget -qO /root/setup-firewall.sh 'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/setup-firewall.sh' >/dev/null 2>&1 && chmod 0755 /root/setup-firewall.sh && /root/setup-firewall.sh '$SETUP_FIREWALL_HOSTNAME' >/dev/null 2>&1"
+            if ! grep -Fqx "$CRON_ENTRY" /etc/crontabs/root; then
+                cat >>/etc/crontabs/root <<EOF
+
+# Keep the firewall setup script and rules up to date
+$CRON_ENTRY
+EOF
+            fi
+
+            /etc/init.d/cron enable 2>/dev/null || true
+            /etc/init.d/cron restart 2>/dev/null || true
+
+            echo "Installed firewall setup script and hourly cron entry."
+        else
+            echo "Warning: unable to download the firewall setup script."
+        fi
+    else
+        echo "Warning: no hostname supplied; firewall setup script was not run or scheduled."
+    fi
+fi
+
+
 
 # ===========================================================================
 # 12. Commit everything (dhcp included)
