@@ -738,6 +738,13 @@ fi
 /etc/init.d/tailscale enable
 /etc/init.d/firewall enable
 
+tailscale up
+
+echo "Tailscale IP addresses are:"
+echo $(tailscale ip -4)
+echo $(tailscale ip -6)
+echo "!!! SETUP THE DNS NAME (AA,AAAA) NOW !!!"
+
 # --- 13b. Post-commit scripts (can no longer half-commit staged config) ---
 if [ "$USE_MWAN3" = "y" ]; then
     :   # mwan3 restarted in the apply block below
