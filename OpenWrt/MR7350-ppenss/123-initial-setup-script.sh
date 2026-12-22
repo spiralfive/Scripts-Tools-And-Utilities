@@ -733,6 +733,7 @@ uci commit firewall
 if [ "$USE_MWAN3" = "y" ]; then
     uci commit mwan3
 fi
+
 uci commit wireless
 
 # ===========================================================================
