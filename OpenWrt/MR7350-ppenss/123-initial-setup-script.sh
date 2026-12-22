@@ -721,15 +721,21 @@ fi
 uci del upnpd.config.secure_mode
 uci set upnpd.config.enabled='1'
 
+# disable this so tailscale remote access works
+uci set uhttpd.main.rfc1918_filter='0'
+
 # --- 12. Commit all staged configuration ---
 uci commit system
 uci commit luci
 uci commit network
 uci commit dhcp
 uci commit firewall
-uci commit upnpd          # was missing
+uci commit upnpd
 uci commit wireless
+uci commit uhttpd
 uci commit mwan3 2>/dev/null || true   # commits both configured and cleared mwan3
+uci commit uhttpd
+
 
 # --- 13. Enable services ---
 if [ "$USE_MWAN3" = "y" ]; then
@@ -738,12 +744,16 @@ fi
 /etc/init.d/tailscale enable
 /etc/init.d/firewall enable
 
+/etc/init.d/uhttpd restart
+
 tailscale up
 
 echo "Tailscale IP addresses are:"
 echo $(tailscale ip -4)
 echo $(tailscale ip -6)
 echo "!!! SETUP THE DNS NAME (AA,AAAA) NOW !!!"
+
+
 
 # --- 13b. Post-commit scripts (can no longer half-commit staged config) ---
 if [ "$USE_MWAN3" = "y" ]; then
