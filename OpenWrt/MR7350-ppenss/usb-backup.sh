@@ -1,6 +1,20 @@
 #!/bin/sh
 # OpenWrt Configuration Backup to USB with 30-Day Retention
 
+# --- Recover Mode ---
+if [ "$1" = "-recover" ]; then
+    while ! mountpoint -q /mnt/usb 2>/dev/null; do
+        printf "No USB drive detected at /mnt/usb. Retry (r) or Exit (e)? "
+        read -r answer
+        case "$answer" in
+            [Rr]*) continue ;;
+            *) echo "Exiting."; exit 1 ;;
+        esac
+    done
+    recover_dhcp_leases
+    exit $?
+fi
+
 # --- Configuration ---
 BACKUP_DIR="/mnt/usb/openwrt_backups"
 LOG_DIR="/mnt/usb/openwrt_logs"
@@ -19,7 +33,6 @@ DHCP_LEASES_FILE="$BACKUP_DIR/dhcp_static_leases.conf"
 # --- Setup Directories ---
 mkdir -p "$BACKUP_DIR" "$LOG_DIR"
 
-
 # --- Configure System Logging to USB ---
 # Set system log to write to USB log file (using the UCI commands you provided)
 uci del system.ntp.enabled 2>/dev/null
@@ -30,8 +43,47 @@ uci set system.@system[0].log_type='file'
 uci commit system
 /etc/init.d/log restart 2>/dev/null
 
+# --- DHCP Static Leases Restore (from backup) ---
+recover_dhcp_leases() {
+
+    if [ ! -s "$DHCP_LEASES_FILE" ]; then
+        echo "No saved leases found at $DHCP_LEASES_FILE"
+        return 1
+    fi
+
+    # Remove existing dhcp host sections
+    while uci -q delete dhcp.@host[0]; do :; done
+
+    idx=0
+    need_new=1
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        key="${line%%=*}"
+        val="${line#*=}"
+        val="${val#\'}"      # uci show quotes values: mac='AA:BB:...'
+        val="${val%\'}"
+
+        if [ "$key" = "mac" ] && [ "$need_new" -eq 0 ]; then
+            idx=$((idx + 1))
+            need_new=1
+        fi
+        if [ "$need_new" -eq 1 ]; then
+            uci add dhcp host >/dev/null
+            need_new=0
+        fi
+        uci set "dhcp.@host[$idx].$key=$val"
+    done < "$DHCP_LEASES_FILE"
+
+    uci commit dhcp
+    /etc/init.d/dnsmasq restart 2>/dev/null
+    echo "Restored static DHCP leases from $DHCP_LEASES_FILE into /etc/config/dhcp"
+}
+
 # --- DHCP Static Leases Backup & Merge ---
-backup_and_merge_dhcp_leases() {
+backup_dhcp_leases() {
+
+    rm -rf "$DHCP_LEASES_FILE"
+
     local tmp_leases="/tmp/dhcp_leases_current.conf"
     local new_leases="/tmp/dhcp_leases_new.conf"
     local existing_leases="/tmp/dhcp_leases_existing.conf"
@@ -96,7 +148,7 @@ backup_and_merge_dhcp_leases() {
     rm -f "$tmp_leases" "$new_leases" "$existing_leases" /tmp/macs_*.txt
 }
 
-backup_and_merge_dhcp_leases
+backup_dhcp_leases
 
 # --- Perform Backup ---
 TIMESTAMP=$(date +"%Y-%m-%d_%H%M%S")

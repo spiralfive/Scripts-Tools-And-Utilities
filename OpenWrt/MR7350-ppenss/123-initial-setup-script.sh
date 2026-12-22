@@ -608,7 +608,7 @@ if [ "$INSTALL_USB_BACKUP" = "y" ]; then
         'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/usb-backup.sh'; then
         chmod 0755 /root/backup_usb.sh
 
-        /root/backup_usb.sh
+        /root/backup_usb.sh -recover
 
         mkdir -p /etc/crontabs
         touch /etc/crontabs/root
