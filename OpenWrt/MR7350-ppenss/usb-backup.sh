@@ -10,14 +10,66 @@ RETENTION_DAYS=30
 DHCP_LEASES_FILE="$BACKUP_DIR/dhcp_static_leases.conf"
 
 # --- Mount Check ---
-# Check if USB backup directory is on a mounted filesystem
-#if ! mountpoint -q /mnt/usb 2>/dev/null; then
-#    echo "ERROR: /mnt/usb is not mounted. Logging to $FALLBACK_LOG and exiting." >> "$FALLBACK_LOG"
-#    exit 1
-#fi
+mkdir -p /mnt/usb
+
+if mountpoint -q /mnt/usb 2>/dev/null; then
+    echo "USB backup filesystem is already mounted at /mnt/usb."
+else
+    # Let block-mount handle devices with existing fstab configuration first.
+    if command -v block >/dev/null 2>&1; then
+        block mount >/dev/null 2>&1 || true
+    fi
+
+    if ! mountpoint -q /mnt/usb 2>/dev/null; then
+        USB_DEVICE_FOUND=0
+
+        # Try removable USB disk partitions, then the whole disk.
+        for sys_disk in /sys/class/block/sd*; do
+            [ -r "$sys_disk/removable" ] || continue
+            [ "$(cat "$sys_disk/removable" 2>/dev/null)" = "1" ] || continue
+
+            disk=$(basename "$sys_disk")
+            for sys_partition in "$sys_disk"/*; do
+                [ -d "$sys_partition" ] || continue
+                partition=$(basename "$sys_partition")
+                [ "$partition" != "$disk" ] || continue
+                [ -e "/dev/$partition" ] || continue
+                USB_DEVICE_FOUND=1
+                if mount "/dev/$partition" /mnt/usb >/dev/null 2>&1; then
+                    break 2
+                fi
+            done
+
+            if [ -e "/dev/$disk" ]; then
+                USB_DEVICE_FOUND=1
+                if mount "/dev/$disk" /mnt/usb >/dev/null 2>&1; then
+                    break
+                fi
+            fi
+        done
+    fi
+fi
+
+if ! mountpoint -q /mnt/usb 2>/dev/null; then
+    if [ "${USB_DEVICE_FOUND:-0}" = "0" ]; then
+        echo "ERROR: No USB drive detected. No backup was performed." >> "$FALLBACK_LOG"
+    else
+        echo "ERROR: A USB drive was detected, but mounting /mnt/usb failed. No backup was performed." >> "$FALLBACK_LOG"
+    fi
+    exit 1
+fi
 
 # --- Setup Directories ---
-mkdir -p "$BACKUP_DIR" "$LOG_DIR"
+if ! mkdir -p "$BACKUP_DIR" "$LOG_DIR"; then
+    echo "ERROR: Could not create backup directories on /mnt/usb." >> "$FALLBACK_LOG"
+    exit 1
+fi
+
+if ! touch "$BACKUP_DIR/.write_test" 2>/dev/null; then
+    echo "ERROR: USB filesystem at /mnt/usb is not writable." >> "$FALLBACK_LOG"
+    exit 1
+fi
+rm -f "$BACKUP_DIR/.write_test"
 
 # --- Configure System Logging to USB ---
 # Set system log to write to USB log file (using the UCI commands you provided)
