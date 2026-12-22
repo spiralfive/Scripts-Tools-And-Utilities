@@ -1,9 +1,40 @@
 #!/bin/sh
 # OpenWrt Configuration Backup to USB with 30-Day Retention
 
+# --- Try to mount the USB drive ---
+try_mount_usb() {
+    mountpoint -q /mnt/usb 2>/dev/null && return 0
+
+    mkdir -p /mnt/usb
+
+    # Let block-mount handle any configured fstab entry first
+    if command -v block >/dev/null 2>&1; then
+        block mount >/dev/null 2>&1
+        mountpoint -q /mnt/usb 2>/dev/null && return 0
+    fi
+
+    # No fstab entry: mount the first partition of a USB disk directly
+    for disk in /sys/block/sd*; do
+        [ -d "$disk" ] || continue
+        if [ "$(cat "$disk/removable" 2>/dev/null)" != "1" ] && \
+           ! readlink -f "$disk" 2>/dev/null | grep -q '/usb'; then
+            continue
+        fi
+        name="${disk##*/}"
+        for part in /dev/"$name"[0-9]*; do
+            [ -b "$part" ] || continue
+            if mount "$part" /mnt/usb 2>/dev/null; then
+                return 0
+            fi
+        done
+    done
+
+    return 1
+}
+
 # --- Recover Mode ---
 if [ "$1" = "-recover" ]; then
-    while ! mountpoint -q /mnt/usb 2>/dev/null; do
+    until try_mount_usb; do
         printf "No USB drive detected at /mnt/usb. Retry (r) or Exit (e)? "
         read -r answer
         case "$answer" in
