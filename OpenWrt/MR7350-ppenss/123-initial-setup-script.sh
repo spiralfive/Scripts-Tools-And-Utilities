@@ -146,6 +146,9 @@ apk add kmod-fs-exfat
 apk add e2fsprogs
 apk add luci-app-tailscale-community
 apk add nano
+apk add miniupnpd-nftables
+apk add luci-app-upnp
+
 
 TS_INIT="/etc/init.d/tailscale"
 if [ -f "$TS_INIT" ]; then
@@ -255,9 +258,14 @@ uci set mwan3.globals.bypass_network='100.64.0.0/10'
 uci -q delete mwan3.iot_restricted_rule || true
 uci set mwan3.iot_restricted_rule=rule
 uci set mwan3.iot_restricted_rule.enabled='1'
-
-IOT_CIDR="$IOT_IP/32"
-
+IOT_CALC=$(ipcalc.sh "$IOT_IP" "$IOT_NETMASK" 2>/dev/null)
+IOT_NETWORK=$(printf '%s\n' "$IOT_CALC" | sed -n 's/^NETWORK=//p')
+IOT_PREFIX=$(printf '%s\n' "$IOT_CALC" | sed -n 's/^PREFIX=//p')
+if [ -n "$IOT_NETWORK" ] && [ -n "$IOT_PREFIX" ]; then
+    IOT_CIDR="${IOT_NETWORK}/${IOT_PREFIX}"
+else
+    IOT_CIDR="$IOT_IP/32"
+fi
 uci set mwan3.iot_restricted_rule.src_ip="$IOT_CIDR"
 uci set mwan3.iot_restricted_rule.family='ipv4'
 uci set mwan3.iot_restricted_rule.use_policy='iot_wan_only'
@@ -570,25 +578,26 @@ if [ "$INSTALL_USB_BACKUP" = "y" ]; then
         'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/usb-backup.sh'; then
         chmod 0755 /root/backup_usb.sh
 
-        if /root/backup_usb.sh; then
-            mkdir -p /etc/crontabs
-            touch /etc/crontabs/root
-            if ! grep -Fqx '0 3,15 * * * /root/backup_usb.sh >/dev/null 2>&1' /etc/crontabs/root; then
-                cat >>/etc/crontabs/root <<'EOF'
+        /root/backup_usb.sh
+
+        mkdir -p /etc/crontabs
+        touch /etc/crontabs/root
+        if ! grep -Fqx '0 3,15 * * * /root/backup_usb.sh >/dev/null 2>&1' /etc/crontabs/root; then
+            cat >>/etc/crontabs/root <<'EOF'
 
 # Backup settings twice a day to USB storage
 0 3,15 * * * /root/backup_usb.sh >/dev/null 2>&1
+
+# Mount the backups folder so it can be browsed remotely
+@reboot ln -sfn /mnt/usb/openwrt_backups /www/backups
 EOF
-            fi
-
-            ln -sfn /mnt/usb/openwrt_backups /www/backups
-            /etc/init.d/cron enable 2>/dev/null || true
-            /etc/init.d/cron restart 2>/dev/null || true
-
-            echo "Installed USB backup script and cron entries."
-        else
-            echo "Warning: USB backup was not run and cron entries were not created because the drive is missing or could not be mounted."
         fi
+
+        ln -sfn /mnt/usb/openwrt_backups /www/backups
+        /etc/init.d/cron enable 2>/dev/null || true
+        /etc/init.d/cron restart 2>/dev/null || true
+
+        echo "Installed USB backup script and cron entries."
     else
         echo "Warning: unable to download the USB backup script."
     fi
@@ -641,37 +650,46 @@ EOF
     fi
 fi
 
-# Download the boot script now and install a procd/OpenWrt boot service.
+# Download the boot script now and schedule it to refresh and run at reboot.
 if wget -qO /root/run-at-boot.sh \
     'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/run-at-boot.sh'; then
     chmod 0755 /root/run-at-boot.sh
 
-    cat >/etc/init.d/run-at-boot <<'EOF'
-#!/bin/sh /etc/rc.common
+    mkdir -p /etc/crontabs
+    touch /etc/crontabs/root
 
-START=99
+    BOOT_CRON_ENTRY="@reboot wget -qO /root/run-at-boot.sh 'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/run-at-boot.sh' >/dev/null 2>&1 && chmod 0755 /root/run-at-boot.sh && /root/run-at-boot.sh >/dev/null 2>&1"
+    if ! grep -Fqx "$BOOT_CRON_ENTRY" /etc/crontabs/root; then
+        cat >>/etc/crontabs/root <<EOF
 
-start() {
-    wget -qO /root/run-at-boot.sh \
-        'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/run-at-boot.sh' &&
-        chmod 0755 /root/run-at-boot.sh &&
-        /root/run-at-boot.sh
-}
+# Download and run the boot setup script after every reboot
+$BOOT_CRON_ENTRY
 EOF
-    chmod 0755 /etc/init.d/run-at-boot
-    /etc/init.d/run-at-boot enable
-
-    # Remove unsupported @reboot entries left in older crontabs.
-    if [ -f /etc/crontabs/root ]; then
-        sed -i '/^[[:space:]]*@reboot[[:space:]]/d' /etc/crontabs/root
-        /etc/init.d/cron restart 2>/dev/null || true
     fi
 
-    /root/run-at-boot.sh
-    echo "Installed run-at-boot.sh and enabled the boot service."
+    echo "Installed run-at-boot.sh and reboot cron entry."
 else
     echo "Warning: unable to download /root/run-at-boot.sh."
 fi
+
+# Schedule a weekly reboot
+mkdir -p /etc/crontabs
+touch /etc/crontabs/root
+DAILY_REBOOT_ENTRY="@weekly sleep 70 && touch /etc/banner && reboot"
+if ! grep -Fqx "$DAILY_REBOOT_ENTRY" /etc/crontabs/root; then
+    cat >>/etc/crontabs/root <<EOF
+
+# Restart the router every week
+$DAILY_REBOOT_ENTRY
+EOF
+fi
+/etc/init.d/cron enable 2>/dev/null || true
+/etc/init.d/cron restart 2>/dev/null || true
+
+# For UPnP, disable secure mode (otherwise some IoT devices cannot reach the internet).
+
+uci del upnpd.config.secure_mode
+uci set upnpd.config.enabled='1'
 
 # ===========================================================================
 # 12. Commit everything (dhcp included)
@@ -681,99 +699,11 @@ uci commit luci
 uci commit network
 uci commit dhcp
 uci commit firewall
+
 if [ "$USE_MWAN3" = "y" ]; then
     uci commit mwan3
 fi
 uci commit wireless
-
-# ===========================================================================
-# 12. Make changes for gaming
-# ===========================================================================
-
-printf "Do you want to set up Xbox and PS5 port forwarding? [y/N]: "
-read -r ANSWER
-
-case "$ANSWER" in
-    [yY]|[yY][eE][sS])
-        # ---------- Port forwarding setup ----------
-        CONSOLE_IP="192.168.1.100"   # <<< Change to your Xbox or PS5 IP
-
-        echo "Setting up port forwarding to $CONSOLE_IP ..."
-
-        # Xbox: TCP/UDP 3074
-        uci add firewall redirect
-        uci set firewall.@redirect[-1].name='Xbox_3074'
-        uci set firewall.@redirect[-1].src='wan'
-        uci set firewall.@redirect[-1].dest='lan'
-        uci set firewall.@redirect[-1].proto='tcpudp'
-        uci set firewall.@redirect[-1].src_dport='3074'
-        uci set firewall.@redirect[-1].dest_ip="$CONSOLE_IP"
-        uci set firewall.@redirect[-1].dest_port='3074'
-        uci set firewall.@redirect[-1].target='DNAT'
-
-        # Xbox: UDP 88
-        uci add firewall redirect
-        uci set firewall.@redirect[-1].name='Xbox_88'
-        uci set firewall.@redirect[-1].src='wan'
-        uci set firewall.@redirect[-1].dest='lan'
-        uci set firewall.@redirect[-1].proto='udp'
-        uci set firewall.@redirect[-1].src_dport='88'
-        uci set firewall.@redirect[-1].dest_ip="$CONSOLE_IP"
-        uci set firewall.@redirect[-1].dest_port='88'
-        uci set firewall.@redirect[-1].target='DNAT'
-
-        # Xbox/PS5 shared: UDP 500
-        uci add firewall redirect
-        uci set firewall.@redirect[-1].name='XboxPS5_500'
-        uci set firewall.@redirect[-1].src='wan'
-        uci set firewall.@redirect[-1].dest='lan'
-        uci set firewall.@redirect[-1].proto='udp'
-        uci set firewall.@redirect[-1].src_dport='500'
-        uci set firewall.@redirect[-1].dest_ip="$CONSOLE_IP"
-        uci set firewall.@redirect[-1].dest_port='500'
-        uci set firewall.@redirect[-1].target='DNAT'
-
-        # Xbox/PS5 shared: UDP 3544 (Teredo)
-        uci add firewall redirect
-        uci set firewall.@redirect[-1].name='XboxPS5_3544'
-        uci set firewall.@redirect[-1].src='wan'
-        uci set firewall.@redirect[-1].dest='lan'
-        uci set firewall.@redirect[-1].proto='udp'
-        uci set firewall.@redirect[-1].src_dport='3544'
-        uci set firewall.@redirect[-1].dest_ip="$CONSOLE_IP"
-        uci set firewall.@redirect[-1].dest_port='3544'
-        uci set firewall.@redirect[-1].target='DNAT'
-
-        # Xbox/PS5 shared: UDP 4500
-        uci add firewall redirect
-        uci set firewall.@redirect[-1].name='XboxPS5_4500'
-        uci set firewall.@redirect[-1].src='wan'
-        uci set firewall.@redirect[-1].dest='lan'
-        uci set firewall.@redirect[-1].proto='udp'
-        uci set firewall.@redirect[-1].src_dport='4500'
-        uci set firewall.@redirect[-1].dest_ip="$CONSOLE_IP"
-        uci set firewall.@redirect[-1].dest_port='4500'
-        uci set firewall.@redirect[-1].target='DNAT'
-
-        # PS5: TCP/UDP 3478-3480
-        uci add firewall redirect
-        uci set firewall.@redirect[-1].name='PS5_3478_3480'
-        uci set firewall.@redirect[-1].src='wan'
-        uci set firewall.@redirect[-1].dest='lan'
-        uci set firewall.@redirect[-1].proto='tcpudp'
-        uci set firewall.@redirect[-1].src_dport='3478-3480'
-        uci set firewall.@redirect[-1].dest_ip="$CONSOLE_IP"
-        uci set firewall.@redirect[-1].dest_port='3478-3480'
-        uci set firewall.@redirect[-1].target='DNAT'
-
-        uci commit firewall
-        /etc/init.d/firewall reload
-        echo "Done. Port forwarding rules added and firewall reloaded."
-        ;;
-    *)
-        echo "Aborted. No changes were made."
-        ;;
-esac
 
 # ===========================================================================
 # 13. Enable services
