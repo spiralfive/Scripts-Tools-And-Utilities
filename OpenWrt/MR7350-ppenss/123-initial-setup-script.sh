@@ -148,6 +148,8 @@ apk add luci-app-tailscale-community
 apk add nano
 apk add miniupnpd-nftables
 apk add luci-app-upnp
+apk add nlbwmon
+apk add luci-app-nlbwmon
 
 
 TS_INIT="/etc/init.d/tailscale"
