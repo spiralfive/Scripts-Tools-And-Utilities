@@ -461,6 +461,36 @@ uci set network.iot.netmask="$IOT_NETMASK"
 # LAN: advertise router as NTP server (option 42)
 uci -q delete dhcp.lan.dhcp_option || true
 uci add_list dhcp.lan.dhcp_option="42,${LAN_IP}"
+uci set dhcp.lan.dhcpv4='server'
+uci set dhcp.lan.ignore='0'
+uci set dhcp.lan.dynamicdhcp='1'
+
+# Reserve 100 addresses and place the LAN DHCP range at offsets 154-254.
+LAN_CALC=$(ipcalc.sh "$LAN_IP" "$LAN_NETMASK" 2>/dev/null)
+LAN_NETWORK=$(printf '%s\n' "$LAN_CALC" | sed -n 's/^NETWORK=//p')
+LAN_BROADCAST=$(printf '%s\n' "$LAN_CALC" | sed -n 's/^BROADCAST=//p')
+LAN_DHCP_RANGE=$(awk -v network="$LAN_NETWORK" -v broadcast="$LAN_BROADCAST" '
+    BEGIN {
+        split(network, n, ".")
+        split(broadcast, b, ".")
+        if (network == "" || broadcast == "" || n[4] == "") {
+            print 154, 101
+            exit
+        }
+        end_ip4 = (b[4] < 254) ? b[4] : 254
+        end_index = (b[1] - n[1]) * 16777216 + (b[2] - n[2]) * 65536 + (b[3] - n[3]) * 256 + (end_ip4 - n[4])
+        start_index = end_index - 100
+        if (start_index < 1) {
+            start_index = 1
+        }
+        limit = end_index - start_index + 1
+        print start_index, limit
+    }
+')
+LAN_DHCP_START=$(printf '%s\n' "$LAN_DHCP_RANGE" | awk '{ print $1 }')
+LAN_DHCP_LIMIT=$(printf '%s\n' "$LAN_DHCP_RANGE" | awk '{ print $2 }')
+uci set dhcp.lan.start="$LAN_DHCP_START"
+uci set dhcp.lan.limit="$LAN_DHCP_LIMIT"
 
 # IoT DHCP server
 uci -q delete dhcp.iot || true
