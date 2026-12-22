@@ -721,35 +721,52 @@ fi
 uci del upnpd.config.secure_mode
 uci set upnpd.config.enabled='1'
 
-# ===========================================================================
-# 12. Commit everything (dhcp included)
-# ===========================================================================
+# --- 12. Commit all staged configuration ---
 uci commit system
 uci commit luci
 uci commit network
 uci commit dhcp
 uci commit firewall
-
-if [ "$USE_MWAN3" = "y" ]; then
-    uci commit mwan3
-fi
-
+uci commit upnpd          # was missing
 uci commit wireless
+uci commit mwan3 2>/dev/null || true   # commits both configured and cleared mwan3
 
-# ===========================================================================
-# 13. Enable services
-# ===========================================================================
+# --- 13. Enable services ---
 if [ "$USE_MWAN3" = "y" ]; then
     /etc/init.d/mwan3 enable
 fi
 /etc/init.d/tailscale enable
 /etc/init.d/firewall enable
 
-# Apply the network and Wi-Fi changes now rather than waiting for a reboot.
-/etc/init.d/network reload
-/etc/init.d/firewall reload
-/etc/init.d/dnsmasq restart
-/sbin/wifi reload
+# --- 13b. Post-commit scripts (can no longer half-commit staged config) ---
+if [ "$USE_MWAN3" = "y" ]; then
+    :   # mwan3 restarted in the apply block below
+else
+    rm -f /etc/mwan3.user
+    if [ -f /etc/init.d/mwan3 ]; then
+        /etc/init.d/mwan3 stop >/dev/null 2>&1 || true
+        /etc/init.d/mwan3 disable >/dev/null 2>&1 || true
+    fi
+    apk del mwan3 luci-app-mwan3 >/dev/null 2>&1 || true
+fi
 
-echo "Setup complete. Network, firewall, DHCP, and Wi-Fi changes have been applied."
+if [ "$INSTALL_USB_BACKUP" = "y" ] && mountpoint -q /mnt/usb 2>/dev/null; then
+    /root/backup_usb.sh -recover </dev/null
+fi
+
+if [ "$SETUP_FIREWALL" = "y" ] && [ -n "${SETUP_FIREWALL_HOSTNAME:-}" ]; then
+    /root/setup-firewall.sh "$SETUP_FIREWALL_HOSTNAME"
+fi
+
+# --- 14. Apply services; network change last, detached so SSH drop can't kill it ---
+echo "Setup complete. Reconnect to http://${LAN_IP}/ — network changes apply in 5 seconds."
+( trap '' HUP
+  sleep 5
+  /etc/init.d/firewall reload
+  /etc/init.d/dnsmasq restart
+  [ "$USE_MWAN3" = "y" ] && /etc/init.d/mwan3 restart
+  /sbin/wifi reload
+  /etc/init.d/network reload
+) </dev/null >/tmp/setup-apply.log 2>&1 &
+
 exit 0
