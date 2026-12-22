@@ -19,8 +19,6 @@ DHCP_LEASES_FILE="$BACKUP_DIR/dhcp_static_leases.conf"
 # --- Setup Directories ---
 mkdir -p "$BACKUP_DIR" "$LOG_DIR"
 
-rm -rf "$DHCP_LEASES_FILE"
-
 
 # --- Configure System Logging to USB ---
 # Set system log to write to USB log file (using the UCI commands you provided)
