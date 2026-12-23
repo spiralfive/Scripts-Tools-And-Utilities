@@ -631,20 +631,6 @@ if [ "$INSTALL_USB_BACKUP" = "y" ]; then
 # Backup settings twice a day to USB storage
 0 3,15 * * * /root/backup_usb.sh backup >/dev/null 2>&1
 
-# Mount the backups folder so it can be browsed remotely
-@reboot ln -sfn /mnt/usb/openwrt_backups /www/backups
-EOF
-        fi
-
-        ln -sfn /mnt/usb/openwrt_backups /www/backups
-        /etc/init.d/cron enable 2>/dev/null || true
-        /etc/init.d/cron restart 2>/dev/null || true
-
-        echo "Installed USB backup script and cron entries."
-    else
-        echo "Warning: unable to download the USB backup script."
-    fi
-fi
 
 # Optional: download and run the firewall setup script, and keep it updated hourly.
 SETUP_FIREWALL="${SETUP_FIREWALL:-n}"
@@ -691,6 +677,31 @@ EOF
     else
         echo "Warning: no hostname supplied; firewall setup script was not run or scheduled."
     fi
+fi
+
+# Download the boot script now and schedule it to refresh and run at reboot.
+#   If the cron command changes, make sure to change it inside run-at-boot.sh as well.
+#   The script will run at boot and then remove itself from the cron schedule.
+#   If that fails, this will run every minute - and that is probably not desired!
+if wget -qO /root/run-at-boot.sh \
+    'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/run-at-boot.sh'; then
+    chmod 0755 /root/run-at-boot.sh
+
+    mkdir -p /etc/crontabs
+    touch /etc/crontabs/root
+
+    BOOT_CRON_ENTRY="* * * * * wget -qO /root/run-at-boot.sh 'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/run-at-boot.sh' >/dev/null 2>&1 && chmod 0755 /root/run-at-boot.sh && /root/run-at-boot.sh >/dev/null 2>&1"
+    if ! grep -Fqx "$BOOT_CRON_ENTRY" /etc/crontabs/root; then
+        cat >>/etc/crontabs/root <<EOF
+
+# Download and run the boot setup script after every reboot
+$BOOT_CRON_ENTRY
+EOF
+    fi
+
+    echo "Installed run-at-boot.sh and reboot cron entry."
+else
+    echo "Warning: unable to download /root/run-at-boot.sh."
 fi
 
 # Schedule a weekly reboot
