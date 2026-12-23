@@ -1,203 +1,191 @@
 #!/bin/sh
-# OpenWrt Configuration Backup to USB with 30-Day Retention
+# usb-backup.sh - OpenWrt backups to a USB drive
+# Usage: usb-backup.sh {backup|backup-dhcp|restore-dhcp}
 
-# --- Try to mount the USB drive ---
-try_mount_usb() {
-    mountpoint -q /mnt/usb 2>/dev/null && return 0
+MOUNT_POINT="/mnt/usb"
+BACKUP_DIR="$MOUNT_POINT/openwrt_backups"
+DHCP_BACKUP="$BACKUP_DIR/dhcp.txt"
+DHCP_CONFIG="/etc/config/dhcp"
+WEB_LINK="/www/backups"
+KEEP=30
 
-    mkdir -p /mnt/usb
+die() { echo "ERROR: $*" >&2; exit 1; }
 
-    # Let block-mount handle any configured fstab entry first
-    if command -v block >/dev/null 2>&1; then
-        block mount >/dev/null 2>&1
-        mountpoint -q /mnt/usb 2>/dev/null && return 0
-    fi
-
-    # No fstab entry: mount the first partition of a USB disk directly
-    for disk in /sys/block/sd*; do
-        [ -d "$disk" ] || continue
-        if [ "$(cat "$disk/removable" 2>/dev/null)" != "1" ] && \
-           ! readlink -f "$disk" 2>/dev/null | grep -q '/usb'; then
-            continue
-        fi
-        name="${disk##*/}"
-        for part in /dev/"$name"[0-9]*; do
-            [ -b "$part" ] || continue
-            if mount "$part" /mnt/usb 2>/dev/null; then
-                return 0
-            fi
-        done
-    done
-
-    return 1
-}
-
-# --- Recover Mode ---
-if [ "$1" = "-recover" ]; then
-    until try_mount_usb; do
-        printf "No USB drive detected at /mnt/usb. Retry (r) or Exit (e)? "
-        read -r answer
-        case "$answer" in
-            [Rr]*) continue ;;
-            *) echo "Exiting."; exit 1 ;;
-        esac
-    done
-    recover_dhcp_leases
-    exit $?
-fi
-
-# --- Configuration ---
-BACKUP_DIR="/mnt/usb/openwrt_backups"
-LOG_DIR="/mnt/usb/openwrt_logs"
-LOG_FILE="$LOG_DIR/system.log"
-FALLBACK_LOG="/tmp/system.log"
-RETENTION_DAYS=30
-DHCP_LEASES_FILE="$BACKUP_DIR/dhcp_static_leases.conf"
-
-# --- Mount Check ---
-# Check if USB backup directory is on a mounted filesystem
-#if ! mountpoint -q /mnt/usb 2>/dev/null; then
-#    echo "ERROR: /mnt/usb is not mounted. Logging to $FALLBACK_LOG and exiting." >> "$FALLBACK_LOG"
-#    exit 1
-#fi
-
-# --- Setup Directories ---
-mkdir -p "$BACKUP_DIR" "$LOG_DIR"
-
-# --- Configure System Logging to USB ---
-# Set system log to write to USB log file (using the UCI commands you provided)
-uci del system.ntp.enabled 2>/dev/null
-uci set system.@system[0].log_proto='udp'
-uci set system.@system[0].log_file="$LOG_FILE"
-uci set system.@system[0].conloglevel='8'
-uci set system.@system[0].log_type='file'
-uci commit system
-/etc/init.d/log restart 2>/dev/null
-
-# --- DHCP Static Leases Restore (from backup) ---
-recover_dhcp_leases() {
-
-    if [ ! -s "$DHCP_LEASES_FILE" ]; then
-        echo "No saved leases found at $DHCP_LEASES_FILE"
-        return 1
-    fi
-
-    # Remove existing dhcp host sections
-    while uci -q delete dhcp.@host[0]; do :; done
-
-    idx=0
-    need_new=1
-    while IFS= read -r line; do
-        [ -z "$line" ] && continue
-        key="${line%%=*}"
-        val="${line#*=}"
-        val="${val#\'}"      # uci show quotes values: mac='AA:BB:...'
-        val="${val%\'}"
-
-        if [ "$key" = "mac" ] && [ "$need_new" -eq 0 ]; then
-            idx=$((idx + 1))
-            need_new=1
-        fi
-        if [ "$need_new" -eq 1 ]; then
-            uci add dhcp host >/dev/null
-            need_new=0
-        fi
-        uci set "dhcp.@host[$idx].$key=$val"
-    done < "$DHCP_LEASES_FILE"
-
-    uci commit dhcp
-    /etc/init.d/dnsmasq restart 2>/dev/null
-    echo "Restored static DHCP leases from $DHCP_LEASES_FILE into /etc/config/dhcp"
-}
-
-# --- DHCP Static Leases Backup & Merge ---
-backup_dhcp_leases() {
-
-    rm -rf "$DHCP_LEASES_FILE"
-
-    local tmp_leases="/tmp/dhcp_leases_current.conf"
-    local new_leases="/tmp/dhcp_leases_new.conf"
-    local existing_leases="/tmp/dhcp_leases_existing.conf"
-
-    # Extract current static host sections from /etc/config/dhcp
-    # Format: one block per host, using uci show output
-    uci show dhcp 2>/dev/null | grep -E "^dhcp\.@host\[[0-9]+\]\." | \
-        sed 's/^dhcp\.@host\[[0-9]+\]\.//' > "$tmp_leases"
-
-    if [ ! -s "$tmp_leases" ]; then
-        echo "No static DHCP leases found in /etc/config/dhcp."
-        return 0
-    fi
-
-    # If backup file doesn't exist, save current leases and return
-    if [ ! -f "$DHCP_LEASES_FILE" ]; then
-        cp "$tmp_leases" "$DHCP_LEASES_FILE"
-        echo "Saved $(wc -l < "$tmp_leases") static DHCP lease entries to $DHCP_LEASES_FILE"
-        return 0
-    fi
-
-    # Load existing backup leases
-    cp "$DHCP_LEASES_FILE" "$existing_leases"
-
-    # Find entries in current config that are NOT in the backup file
-    # Compare by MAC address (the primary identifier for static leases)
-    : > "$new_leases"
-
-    # Extract MAC addresses from current config
-    grep '^mac=' "$tmp_leases" | sort -u > /tmp/macs_current.txt
-    grep '^mac=' "$existing_leases" | sort -u > /tmp/macs_backup.txt
-
-    # Find MACs in current but not in backup
-    comm -23 /tmp/macs_current.txt /tmp/macs_backup.txt > /tmp/macs_new.txt
-
-    if [ -s /tmp/macs_new.txt ]; then
-        echo "Found $(wc -l < /tmp/macs_new.txt) new static lease(s) not in backup. Adding..."
-        # For each new MAC, extract its full block from current config and append to backup
-        while IFS= read -r mac_line; do
-            mac_value="${mac_line#mac=}"
-            # Extract all lines for this MAC from tmp_leases
-            # A host block may have multiple lines; we need to capture the full entry
-            # Simple approach: grep the mac line and associated ip/name lines that follow
-            # Since uci show outputs each option on its own line, we collect lines until next mac
-            awk -v mac="$mac_value" '
-                BEGIN { in_block = 0; block = "" }
-                /^mac=/ {
-                    if (in_block) { print block; block = ""; in_block = 0 }
-                    if ($0 == "mac=" mac) { in_block = 1; block = $0 "\n" }
-                    next
-                }
-                in_block { block = block $0 "\n" }
-                END { if (in_block) print block }
-            ' "$tmp_leases" >> "$DHCP_LEASES_FILE"
-        done < /tmp/macs_new.txt
-        echo "Updated $DHCP_LEASES_FILE with new entries."
-    else
-        echo "No new static DHCP leases to add."
-    fi
-
-    # Clean up temp files
-    rm -f "$tmp_leases" "$new_leases" "$existing_leases" /tmp/macs_*.txt
-}
-
-backup_dhcp_leases
-
-# --- Perform Backup ---
-TIMESTAMP=$(date +"%Y-%m-%d_%H%M%S")
-BACKUP_FILE="$BACKUP_DIR/backup_${TIMESTAMP}.tar.gz"
-
-echo "Starting backup to $BACKUP_FILE"
-sysupgrade -b "$BACKUP_FILE"
-
-if [ -s "$BACKUP_FILE" ]; then
-    echo "Backup successful: $BACKUP_FILE"
-else
-    echo "Error: Backup failed or file is empty."
-    rm -f "$BACKUP_FILE"
+usage() {
+    echo "Usage: $0 {backup|backup-dhcp|restore-dhcp}" >&2
     exit 1
-fi
+}
 
-# --- Retention ---
-echo "Cleaning up backups older than $RETENTION_DAYS days..."
-find "$BACKUP_DIR" -type f -name "backup_*.tar.gz" -mtime +$RETENTION_DAYS -exec rm -v {} \;
+# List USB partitions (or whole disks without a partition table).
+# Internal disks are ignored, which matters on x86 routers.
+find_usb_devices() {
+    for sys in /sys/block/sd*; do
+        [ -e "$sys" ] || continue
+        readlink -f "$sys" | grep -q '/usb' || continue
+        [ "$(cat "$sys/size")" -gt 0 ] || continue   # empty card reader
+        disk="${sys##*/}"
+        found=0
+        for part in "$sys/$disk"[0-9]*; do
+            [ -e "$part" ] || continue
+            echo "/dev/${part##*/}"
+            found=1
+        done
+        [ "$found" -eq 1 ] || echo "/dev/$disk"
+    done
+}
 
-echo "Backup process finished."
+mounted_source() {
+    awk -v mp="$MOUNT_POINT" '$2 == mp { dev = $1 } END { print dev }' /proc/mounts
+}
+
+prepare_drive() {
+    devices="$(find_usb_devices)"
+    [ -n "$devices" ] || die "No USB drive detected."
+
+    source="$(mounted_source)"
+    if [ -z "$source" ]; then
+        mkdir -p "$MOUNT_POINT" || die "Cannot create $MOUNT_POINT"
+        for dev in $devices; do
+            mount "$dev" "$MOUNT_POINT" 2>/dev/null && break
+        done
+        source="$(mounted_source)"
+        [ -n "$source" ] || die "Drive found but could not be mounted. Check filesystem drivers."
+    else
+        # Catch a stale mount left behind by an unplugged drive
+        case "$source" in
+            /dev/*) [ -b "$source" ] || die "$MOUNT_POINT points to missing device $source. Unmount it and retry." ;;
+        esac
+    fi
+
+    mkdir -p "$BACKUP_DIR" || die "Cannot write to $BACKUP_DIR"
+
+    # Make the backups reachable at http://<router-ip>/backups/
+    if [ -d "$WEB_LINK" ] && [ ! -L "$WEB_LINK" ]; then
+        die "$WEB_LINK is a real directory; not replacing it."
+    fi
+    ln -sfn "$BACKUP_DIR" "$WEB_LINK" || die "Cannot create $WEB_LINK"
+}
+
+do_backup() {
+    host="$(uci -q get system.@system[0].hostname || echo openwrt)"
+    file="$BACKUP_DIR/backup-$(date +%Y%m%d-%H%M%S)-$host.tar.gz"
+    tmp="$file.tmp"
+
+    sysupgrade -b "$tmp" || { rm -f "$tmp"; die "sysupgrade backup failed."; }
+    tar -tzf "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; die "Backup archive is corrupt."; }
+    mv "$tmp" "$file" || die "Could not save $file"
+    chmod 644 "$file" 2>/dev/null   # web server needs read access
+    sync
+    echo "Backup saved: $file"
+
+    # Keep the newest $KEEP (names sort by date). Runs only after a good backup.
+    ls -1 "$BACKUP_DIR"/backup-*.tar.gz | sort -r | tail -n +$((KEEP + 1)) |
+    while IFS= read -r old; do
+        rm -f "$old" && echo "Removed old backup: $old"
+    done
+
+    do_backup_dhcp
+}
+
+# Print only the "config host" (static lease) sections
+extract_hosts() {
+    awk '
+        /^config / { keep = ($2 == "host"); if (keep) { print; next } }
+        /^[ \t]*$/ { if (keep) print ""; keep = 0; next }
+        keep
+    '
+}
+
+do_backup_dhcp() {
+    export_data="$(uci -q export dhcp)" || die "Could not read the DHCP config."
+    tmp="$DHCP_BACKUP.tmp"
+
+    printf '%s\n' "$export_data" | extract_hosts > "$tmp" || die "Could not write $tmp"
+    rm -f "$DHCP_BACKUP"
+    mv "$tmp" "$DHCP_BACKUP" || die "Could not save $DHCP_BACKUP"
+    chmod 644 "$DHCP_BACKUP" 2>/dev/null
+    sync
+
+    count="$(grep -c '^config host' "$DHCP_BACKUP")"
+    echo "Saved $count static DHCP entries to $DHCP_BACKUP"
+}
+
+do_restore_dhcp() {
+    [ -s "$DHCP_BACKUP" ] || die "$DHCP_BACKUP is missing or empty."
+    current="$(uci -q export dhcp)" || die "$DHCP_CONFIG is missing or invalid."
+
+    new="/tmp/dhcp.new.$$"
+    existing="/tmp/dhcp.existing.$$"
+    safety="/tmp/dhcp.before-restore"
+    printf '%s\n' "$current" | extract_hosts > "$existing"
+
+    # Skip any entry whose MAC or IP is already configured, because
+    # duplicates can stop dnsmasq from starting.
+    tr -d '\r' < "$DHCP_BACKUP" | awk -v existing="$existing" '
+        function values(line,   n, i, f) {
+            if (line !~ /^[ \t]*(option|list) (mac|ip) /) return ""
+            gsub(/\047|"/, "", line)
+            n = split(tolower(line), f, " ")
+            list = ""
+            for (i = 3; i <= n; i++)
+                if (f[i] != "ignore") list = list " " f[2] "=" f[i]
+            return list
+        }
+        function flush(   n, i, f, dup) {
+            if (block == "") return
+            n = split(keys, f, " ")
+            for (i = 1; i <= n; i++) if (f[i] in seen) dup = 1
+            if (!dup) {
+                printf "\n%s", block
+                for (i = 1; i <= n; i++) seen[f[i]] = 1
+            }
+            block = ""; keys = ""
+        }
+        BEGIN {
+            while ((getline line < existing) > 0) {
+                n = split(values(line), f, " ")
+                for (i = 1; i <= n; i++) seen[f[i]] = 1
+            }
+        }
+        /^config host/ { flush(); block = $0 "\n"; next }
+        /^config /     { flush(); next }
+        /^[ \t]*$/     { flush(); next }
+        block != ""    { block = block $0 "\n"; keys = keys values($0) }
+        END            { flush() }
+    ' > "$new"
+
+    count="$(grep -c '^config host' "$new")"
+    if [ "$count" -eq 0 ]; then
+        rm -f "$new" "$existing"
+        echo "Nothing to restore; all entries already exist."
+        return 0
+    fi
+
+    cp "$DHCP_CONFIG" "$safety" || die "Could not make a safety copy."
+    cat "$new" >> "$DHCP_CONFIG"
+    rm -f "$new" "$existing"
+
+    if ! uci -q export dhcp >/dev/null; then
+        cp "$safety" "$DHCP_CONFIG"
+        die "Restored file was invalid; original config put back."
+    fi
+
+    /etc/init.d/dnsmasq restart || die "dnsmasq restart failed. Original config: $safety"
+    echo "Restored $count static DHCP entries."
+}
+
+# Validate the option before touching the drive
+[ $# -eq 0 ] && { echo "ERROR: No option was selected." >&2; usage; }
+[ $# -eq 1 ] || usage
+case "$1" in
+    backup|backup-dhcp|restore-dhcp) ;;
+    *) echo "ERROR: Unknown option: $1" >&2; usage ;;
+esac
+
+prepare_drive
+
+case "$1" in
+    backup)       do_backup ;;
+    backup-dhcp)  do_backup_dhcp ;;
+    restore-dhcp) do_restore_dhcp ;;
+esac

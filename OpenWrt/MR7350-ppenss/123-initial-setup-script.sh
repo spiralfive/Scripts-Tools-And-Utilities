@@ -20,7 +20,6 @@ WANB_DEV="lan4"                    # secondary WAN port (may be eth0.4 etc. on s
 IOT_VLAN="10"                      # change to 20 if you want VLAN 20 instead
 IOT_DHCP_START="100"
 IOT_DHCP_LIMIT="150"
-IOT_DHCP_LEASE="12h"
 
 USE_MWAN3="${USE_MWAN3:-}"
 if [ -z "$USE_MWAN3" ] && [ -t 0 ]; then
@@ -55,6 +54,10 @@ fi
 # Set the timezone to Eastern Time (US & Canada). Change if needed.
 uci set system.@system[0].zonename='America/New_York'
 uci set system.@system[0].timezone='EST5EDT,M3.2.0,M11.1.0'
+
+# Provide local time server
+uci set system.ntp.enabled='0'
+uci set system.ntp.enable_server='1'
 
 # LAN / IoT settings are prompted when interactive; env vars pre-seed the answers.
 LAN_IP="${LAN_IP:-10.0.0.1}"
@@ -118,7 +121,7 @@ if [ -t 0 ]; then
     printf 'IoT netmask (ex: 255.255.255.0) [%s]: ' "$IOT_NETMASK"; read -r _v; [ -n "$_v" ] && IOT_NETMASK="$_v"
     printf 'IoT SSID (ex: ACloud-IoT) [%s]: ' "$IOT_SSID"; read -r _v; [ -n "$_v" ] && IOT_SSID="$_v"
     printf 'IoT WiFi password [%s]: ' "$IOT_KEY"; read -r _v; [ -n "$_v" ] && IOT_KEY="$_v"
-    printf 'Root password: '
+    printf 'Router root password: '
     stty -echo 2>/dev/null
     read -r ROOT_PASSWORD
     stty echo 2>/dev/null
@@ -150,6 +153,12 @@ apk add miniupnpd-nftables
 apk add luci-app-upnp
 apk add nlbwmon
 apk add luci-app-nlbwmon
+
+# qualcomm usb drive addons
+apk add kmod-usb-dwc3 
+apk add kmod-usb-dwc3-qcom 
+apk add kmod-usb-storage 
+apk add usbutils
 
 
 TS_INIT="/etc/init.d/tailscale"
@@ -466,6 +475,7 @@ uci add_list dhcp.lan.dhcp_option="42,${LAN_IP}"
 uci set dhcp.lan.dhcpv4='server'
 uci set dhcp.lan.ignore='0'
 uci set dhcp.lan.dynamicdhcp='1'
+uci set dhcp.lan.leasetime='4h'
 
 # Reserve 100 addresses and place the LAN DHCP range at offsets 154-254.
 LAN_CALC=$(ipcalc.sh "$LAN_IP" "$LAN_NETMASK" 2>/dev/null)
@@ -503,7 +513,7 @@ uci set dhcp.iot.ignore='0'
 uci set dhcp.iot.dynamicdhcp='1'
 uci set dhcp.iot.start="$IOT_DHCP_START"
 uci set dhcp.iot.limit="$IOT_DHCP_LIMIT"
-uci set dhcp.iot.leasetime="$IOT_DHCP_LEASE"
+uci set dhcp.iot.leasetime="12h"
 uci set dhcp.cfg01411c.rebind_protection='0'
 
 # ===========================================================================
@@ -608,17 +618,18 @@ fi
 if [ "$INSTALL_USB_BACKUP" = "y" ]; then
     if wget -qO /root/backup_usb.sh \
         'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/usb-backup.sh'; then
+        
         chmod 0755 /root/backup_usb.sh
 
-        /root/backup_usb.sh -recover
+        /root/backup_usb.sh recover-dhcp
 
         mkdir -p /etc/crontabs
         touch /etc/crontabs/root
-        if ! grep -Fqx '0 3,15 * * * /root/backup_usb.sh >/dev/null 2>&1' /etc/crontabs/root; then
+        if ! grep -Fqx '0 3,15 * * * /root/backup_usb.sh backup >/dev/null 2>&1' /etc/crontabs/root; then
             cat >>/etc/crontabs/root <<'EOF'
 
 # Backup settings twice a day to USB storage
-0 3,15 * * * /root/backup_usb.sh >/dev/null 2>&1
+0 3,15 * * * /root/backup_usb.sh backup >/dev/null 2>&1
 
 # Mount the backups folder so it can be browsed remotely
 @reboot ln -sfn /mnt/usb/openwrt_backups /www/backups
@@ -680,28 +691,6 @@ EOF
     else
         echo "Warning: no hostname supplied; firewall setup script was not run or scheduled."
     fi
-fi
-
-# Download the boot script now and schedule it to refresh and run at reboot.
-if wget -qO /root/run-at-boot.sh \
-    'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/run-at-boot.sh'; then
-    chmod 0755 /root/run-at-boot.sh
-
-    mkdir -p /etc/crontabs
-    touch /etc/crontabs/root
-
-    BOOT_CRON_ENTRY="@reboot wget -qO /root/run-at-boot.sh 'https://raw.githubusercontent.com/spiralfive/Scripts-Tools-And-Utilities/refs/heads/main/OpenWrt/MR7350-ppenss/run-at-boot.sh' >/dev/null 2>&1 && chmod 0755 /root/run-at-boot.sh && /root/run-at-boot.sh >/dev/null 2>&1"
-    if ! grep -Fqx "$BOOT_CRON_ENTRY" /etc/crontabs/root; then
-        cat >>/etc/crontabs/root <<EOF
-
-# Download and run the boot setup script after every reboot
-$BOOT_CRON_ENTRY
-EOF
-    fi
-
-    echo "Installed run-at-boot.sh and reboot cron entry."
-else
-    echo "Warning: unable to download /root/run-at-boot.sh."
 fi
 
 # Schedule a weekly reboot
@@ -770,7 +759,7 @@ else
 fi
 
 if [ "$INSTALL_USB_BACKUP" = "y" ] && mountpoint -q /mnt/usb 2>/dev/null; then
-    /root/backup_usb.sh -recover </dev/null
+    /root/backup_usb.sh backup </dev/null
 fi
 
 if [ "$SETUP_FIREWALL" = "y" ] && [ -n "${SETUP_FIREWALL_HOSTNAME:-}" ]; then
