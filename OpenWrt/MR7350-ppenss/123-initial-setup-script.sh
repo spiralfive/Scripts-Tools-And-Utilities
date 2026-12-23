@@ -696,7 +696,7 @@ fi
 # Schedule a weekly reboot
 mkdir -p /etc/crontabs
 touch /etc/crontabs/root
-DAILY_REBOOT_ENTRY="@weekly sleep 70 && touch /etc/banner && reboot"
+DAILY_REBOOT_ENTRY="0 0 * * 0 sleep 70 && touch /etc/banner && reboot"
 if ! grep -Fqx "$DAILY_REBOOT_ENTRY" /etc/crontabs/root; then
     cat >>/etc/crontabs/root <<EOF
 
