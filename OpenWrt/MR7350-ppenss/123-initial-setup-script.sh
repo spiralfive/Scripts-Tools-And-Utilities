@@ -554,13 +554,14 @@ uci set firewall.iot_dns.target='ACCEPT'
 
 # ===========================================================================
 # 11. Wireless: main SSID on both radios, IoT SSID on both radios
+#   IoT will use PSK, main will use SAE (WPA3) with WPA2 fallback. 
 # ===========================================================================
 for r in radio0 radio1; do
     uci set "wireless.${r}.cell_density=0"
     uci -q delete "wireless.${r}.disabled" || true
 
     uci set "wireless.default_${r}.ssid=$LAN_SSID"
-    uci set "wireless.default_${r}.encryption=psk2"
+    uci set "wireless.default_${r}.encryption=sae-compat"
     uci set "wireless.default_${r}.key=$LAN_KEY"
     uci set "wireless.default_${r}.disabled=0"
 done
@@ -621,7 +622,7 @@ if [ "$INSTALL_USB_BACKUP" = "y" ]; then
         
         chmod 0755 /root/backup_usb.sh
 
-        /root/backup_usb.sh recover-dhcp
+        /root/backup_usb.sh restore
 
         mkdir -p /etc/crontabs
         touch /etc/crontabs/root

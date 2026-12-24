@@ -1,18 +1,22 @@
 #!/bin/sh
 # usb-backup.sh - OpenWrt backups to a USB drive
-# Usage: usb-backup.sh {backup|backup-dhcp|restore-dhcp}
+# Usage: usb-backup.sh {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|restore}
 
 MOUNT_POINT="/mnt/usb"
 BACKUP_DIR="$MOUNT_POINT/openwrt_backups"
+TAILSCALE_BACKUP="$MOUNT_POINT/openwrt_tailscale"
 DHCP_BACKUP="$BACKUP_DIR/dhcp.txt"
 DHCP_CONFIG="/etc/config/dhcp"
+DDNS_BACKUP="$BACKUP_DIR/ddns.txt"
+DDNS_CONFIG="/etc/config/ddns"
+TAILSCALE_CONFIG="/etc/tailscale"
 WEB_LINK="/www/backups"
 KEEP=30
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 usage() {
-    echo "Usage: $0 {backup|backup-dhcp|restore-dhcp}" >&2
+    echo "Usage: $0 {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|restore}" >&2
     exit 1
 }
 
@@ -85,6 +89,8 @@ do_backup() {
     done
 
     do_backup_dhcp
+    do_backup_ddns
+    do_backup_tailscale
 }
 
 # Print only the "config host" (static lease) sections
@@ -108,6 +114,70 @@ do_backup_dhcp() {
 
     count="$(grep -c '^config host' "$DHCP_BACKUP")"
     echo "Saved $count static DHCP entries to $DHCP_BACKUP"
+}
+
+do_backup_ddns() {
+    [ -f "$DDNS_CONFIG" ] || { echo "DDNS config not found; skipping DDNS backup." >&2; return 0; }
+
+    tmp="$DDNS_BACKUP.tmp"
+    cp "$DDNS_CONFIG" "$tmp" || die "Could not write $tmp"
+    rm -f "$DDNS_BACKUP"
+    mv "$tmp" "$DDNS_BACKUP" || die "Could not save $DDNS_BACKUP"
+    chmod 644 "$DDNS_BACKUP" 2>/dev/null
+    sync
+    echo "Saved DDNS config to $DDNS_BACKUP"
+}
+
+do_restore_ddns() {
+    [ -s "$DDNS_BACKUP" ] || die "$DDNS_BACKUP is missing or empty."
+
+    safety="/tmp/ddns.before-restore"
+    cp "$DDNS_CONFIG" "$safety" 2>/dev/null || die "Could not make a safety copy."
+    cp "$DDNS_BACKUP" "$DDNS_CONFIG" || die "Could not restore $DDNS_CONFIG"
+
+    if command -v uci >/dev/null 2>&1 && ! uci -q export ddns >/dev/null; then
+        cp "$safety" "$DDNS_CONFIG"
+        die "Restored DDNS config was invalid; original config put back."
+    fi
+
+    if [ -x /etc/init.d/ddns ]; then
+        /etc/init.d/ddns restart || die "DDNS restart failed. Original config: $safety"
+    fi
+    echo "Restored DDNS config from $DDNS_BACKUP"
+}
+
+do_backup_tailscale() {
+    [ -d "$TAILSCALE_CONFIG" ] || { echo "Tailscale config folder not found; skipping Tailscale backup." >&2; return 0; }
+
+    rm -rf "$TAILSCALE_BACKUP" || die "Could not clear $TAILSCALE_BACKUP"
+    mkdir -p "$TAILSCALE_BACKUP" || die "Could not create $TAILSCALE_BACKUP"
+    cp -a "$TAILSCALE_CONFIG"/. "$TAILSCALE_BACKUP"/ || die "Could not copy Tailscale config."
+    sync
+    echo "Saved Tailscale config to $TAILSCALE_BACKUP"
+}
+
+do_restore_tailscale() {
+    [ -d "$TAILSCALE_BACKUP" ] || die "$TAILSCALE_BACKUP is missing."
+
+    if [ -x /etc/init.d/tailscale ]; then
+        /etc/init.d/tailscale stop >/dev/null 2>&1 || true
+    fi
+
+    rm -rf "$TAILSCALE_CONFIG" || die "Could not clear $TAILSCALE_CONFIG"
+    mkdir -p "$TAILSCALE_CONFIG" || die "Could not create $TAILSCALE_CONFIG"
+    cp -a "$TAILSCALE_BACKUP"/. "$TAILSCALE_CONFIG"/ || die "Could not restore Tailscale config."
+    sync
+
+    if [ -x /etc/init.d/tailscale ]; then
+        /etc/init.d/tailscale start || die "Tailscale restart failed."
+    fi
+    echo "Restored Tailscale config from $TAILSCALE_BACKUP"
+}
+
+do_restore() {
+    do_restore_ddns
+    do_restore_tailscale
+    do_restore_dhcp
 }
 
 do_restore_dhcp() {
@@ -178,14 +248,19 @@ do_restore_dhcp() {
 [ $# -eq 0 ] && { echo "ERROR: No option was selected." >&2; usage; }
 [ $# -eq 1 ] || usage
 case "$1" in
-    backup|backup-dhcp|restore-dhcp) ;;
+    backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|restore) ;;
     *) echo "ERROR: Unknown option: $1" >&2; usage ;;
 esac
 
 prepare_drive
 
 case "$1" in
-    backup)       do_backup ;;
-    backup-dhcp)  do_backup_dhcp ;;
-    restore-dhcp) do_restore_dhcp ;;
+    backup)            do_backup ;;
+    backup-dhcp)       do_backup_dhcp ;;
+    restore-dhcp)      do_restore_dhcp ;;
+    backup-ddns)       do_backup_ddns ;;
+    restore-ddns)      do_restore_ddns ;;
+    backup-tailscale)  do_backup_tailscale ;;
+    restore-tailscale) do_restore_tailscale ;;
+    restore)           do_restore ;;
 esac
