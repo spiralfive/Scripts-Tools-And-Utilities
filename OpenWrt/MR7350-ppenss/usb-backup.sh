@@ -1,6 +1,6 @@
 #!/bin/sh
 # usb-backup.sh - OpenWrt backups to a USB drive
-# Usage: usb-backup.sh {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|restore}
+# Usage: usb-backup.sh {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|restore}
 
 MOUNT_POINT="/mnt/usb"
 BACKUP_DIR="$MOUNT_POINT/openwrt_backups"
@@ -9,6 +9,8 @@ DHCP_BACKUP="$BACKUP_DIR/dhcp.txt"
 DHCP_CONFIG="/etc/config/dhcp"
 DDNS_BACKUP="$BACKUP_DIR/ddns.txt"
 DDNS_CONFIG="/etc/config/ddns"
+HTTPS_DNS_PROXY_BACKUP="$BACKUP_DIR/https_dns_proxy.txt"
+HTTPS_DNS_PROXY_CONFIG="/etc/config/https-dns-proxy"
 TAILSCALE_CONFIG="/etc/tailscale"
 WEB_LINK="/www/backups"
 KEEP=30
@@ -16,7 +18,7 @@ KEEP=30
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 usage() {
-    echo "Usage: $0 {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|restore}" >&2
+    echo "Usage: $0 {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|restore}" >&2
     exit 1
 }
 
@@ -91,6 +93,7 @@ do_backup() {
     do_backup_dhcp
     do_backup_ddns
     do_backup_tailscale
+    do_backup_https_dns_proxy
 }
 
 # Print only the "config host" (static lease) sections
@@ -146,6 +149,36 @@ do_restore_ddns() {
     echo "Restored DDNS config from $DDNS_BACKUP"
 }
 
+do_backup_https_dns_proxy() {
+    [ -f "$HTTPS_DNS_PROXY_CONFIG" ] || { echo "HTTPS DNS Proxy config not found; skipping HTTPS DNS Proxy backup." >&2; return 0; }
+
+    tmp="$HTTPS_DNS_PROXY_BACKUP.tmp"
+    cp "$HTTPS_DNS_PROXY_CONFIG" "$tmp" || die "Could not write $tmp"
+    rm -f "$HTTPS_DNS_PROXY_BACKUP"
+    mv "$tmp" "$HTTPS_DNS_PROXY_BACKUP" || die "Could not save $HTTPS_DNS_PROXY_BACKUP"
+    chmod 644 "$HTTPS_DNS_PROXY_BACKUP" 2>/dev/null
+    sync
+    echo "Saved HTTPS DNS Proxy config to $HTTPS_DNS_PROXY_BACKUP"
+}
+
+do_restore_https_dns_proxy() {
+    [ -s "$HTTPS_DNS_PROXY_BACKUP" ] || die "$HTTPS_DNS_PROXY_BACKUP is missing or empty."
+
+    safety="/tmp/https-dns-proxy.before-restore"
+    cp "$HTTPS_DNS_PROXY_CONFIG" "$safety" 2>/dev/null || die "Could not make a safety copy."
+    cp "$HTTPS_DNS_PROXY_BACKUP" "$HTTPS_DNS_PROXY_CONFIG" || die "Could not restore $HTTPS_DNS_PROXY_CONFIG"
+
+    if command -v uci >/dev/null 2>&1 && ! uci -q export https-dns-proxy >/dev/null; then
+        cp "$safety" "$HTTPS_DNS_PROXY_CONFIG"
+        die "Restored HTTPS DNS Proxy config was invalid; original config put back."
+    fi
+
+    if [ -x /etc/init.d/https-dns-proxy ]; then
+        /etc/init.d/https-dns-proxy restart || die "HTTPS DNS Proxy restart failed. Original config: $safety"
+    fi
+    echo "Restored HTTPS DNS Proxy config from $HTTPS_DNS_PROXY_BACKUP"
+}
+
 do_backup_tailscale() {
     [ -d "$TAILSCALE_CONFIG" ] || { echo "Tailscale config folder not found; skipping Tailscale backup." >&2; return 0; }
 
@@ -177,6 +210,7 @@ do_restore_tailscale() {
 do_restore() {
     do_restore_ddns
     do_restore_tailscale
+    do_restore_https_dns_proxy
     do_restore_dhcp
 }
 
@@ -248,7 +282,7 @@ do_restore_dhcp() {
 [ $# -eq 0 ] && { echo "ERROR: No option was selected." >&2; usage; }
 [ $# -eq 1 ] || usage
 case "$1" in
-    backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|restore) ;;
+    backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|restore) ;;
     *) echo "ERROR: Unknown option: $1" >&2; usage ;;
 esac
 
@@ -262,5 +296,7 @@ case "$1" in
     restore-ddns)      do_restore_ddns ;;
     backup-tailscale)  do_backup_tailscale ;;
     restore-tailscale) do_restore_tailscale ;;
+    backup-https-dns-proxy)  do_backup_https_dns_proxy ;;
+    restore-https-dns-proxy) do_restore_https_dns_proxy ;;
     restore)           do_restore ;;
 esac
