@@ -394,7 +394,8 @@ uci set mwan3.default_rule_v4=rule
 uci set mwan3.default_rule_v4.enabled='1'
 uci set mwan3.default_rule_v4.dest_ip='0.0.0.0/0'
 uci set mwan3.default_rule_v4.family='ipv4'
-uci set mwan3.default_rule_v4.use_policy='failover'
+uci set mwan3.default_rule_v4.proto='all'
+uci set mwan3.default_rule_v4.use_policy='balanced'
 uci set mwan3.default_rule_v4.sticky='1'
 
 # IPv6 default: wan6 only (wanb6 is disabled, so there is no IPv6 failover)
