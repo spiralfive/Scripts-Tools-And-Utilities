@@ -270,9 +270,9 @@ uci set mwan3.globals.ipv6_routing='on'
 uci set mwan3.globals.bypass_network='100.64.0.0/10'
 
 # Restrict the complete IPv4 IoT subnet to the primary WAN.
-uci -q delete mwan3.iot_restricted_rule || true
-uci set mwan3.iot_restricted_rule=rule
-uci set mwan3.iot_restricted_rule.enabled='1'
+uci -q delete mwan3.iot_restr_rule || true
+uci set mwan3.iot_restr_rule=rule
+uci set mwan3.iot_restr_rule.enabled='1'
 IOT_CALC=$(ipcalc.sh "$IOT_IP" "$IOT_NETMASK" 2>/dev/null)
 IOT_NETWORK=$(printf '%s\n' "$IOT_CALC" | sed -n 's/^NETWORK=//p')
 IOT_PREFIX=$(printf '%s\n' "$IOT_CALC" | sed -n 's/^PREFIX=//p')
@@ -281,10 +281,10 @@ if [ -n "$IOT_NETWORK" ] && [ -n "$IOT_PREFIX" ]; then
 else
     IOT_CIDR="$IOT_IP/32"
 fi
-uci set mwan3.iot_restricted_rule.src_ip="$IOT_CIDR"
-uci set mwan3.iot_restricted_rule.family='ipv4'
-uci set mwan3.iot_restricted_rule.use_policy='iot_wan_only'
-uci set mwan3.iot_restricted_rule.sticky='0'
+uci set mwan3.iot_restr_rule.src_ip="$IOT_CIDR"
+uci set mwan3.iot_restr_rule.family='ipv4'
+uci set mwan3.iot_restr_rule.use_policy='iot_wan_only'
+uci set mwan3.iot_restr_rule.sticky='0'
 
 # Send IPv4 HTTP/HTTPS traffic through the 75/25 weighted policy.
 uci -q delete mwan3.web_rule_v4 || true
