@@ -242,6 +242,9 @@ uci set network.wanb6.enabled='0'
 # Primary WAN metric must be lower than wanb
 uci set network.wan.metric='10' 2>/dev/null || true
 
+# Completely disable ipv6 on secondary wan
+uci set network.cfg0f0f15.ipv6='0'
+
 # ===========================================================================
 # 6. Add wanb to the WAN firewall zone (required for failover)
 # ===========================================================================
