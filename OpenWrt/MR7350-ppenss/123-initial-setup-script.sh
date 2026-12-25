@@ -220,7 +220,7 @@ uci set firewall.lan_tailscale.src='lan'
 uci set firewall.lan_tailscale.dest='tailscale'
 
 # ===========================================================================
-# 5. Configure secondary WAN: wanb (IPv4) and wanb6 (IPv6, disabled)
+# 5. Configure secondary WAN: wanb (IPv4) and wanb6 (IPv6)
 # ===========================================================================
 if [ "$USE_MWAN3" = "y" ]; then
 uci -q delete network.wanb || true
@@ -229,31 +229,39 @@ uci set network.wanb.device="$WANB_DEV"
 uci set network.wanb.proto='dhcp'
 uci set network.wanb.metric='20'
 
-# wanb6 stays defined but disabled: OpenWrt cannot run multiple IPv6 WANs
 uci -q delete network.wanb6 || true
 uci set network.wanb6=interface
 uci set network.wanb6.device="$WANB_DEV"
 uci set network.wanb6.proto='dhcpv6'
-uci set network.wanb6.metric='25'
-uci set network.wanb6.enabled='0'
-uci set network.wanb6.disabled='1'
-uci set network.wanb6.auto='0'
+uci set network.wanb6.metric='21'
 uci set network.wanb6.norelease='1'
 
-# Primary WAN metric must be lower than wanb
+# All four WAN interfaces need distinct metrics (ISP1: wan/wan6,
+# ISP2: wanb/wanb6) so their default routes do not clobber each other.
 uci set network.wan.metric='10' 2>/dev/null || true
+uci set network.wan6.metric='11' 2>/dev/null || true
 
-# Completely disable ipv6 on secondary wan
-uci set network.cfg0f0f15.ipv6='0'
+# Re-enable IPv6 on the secondary WAN device (older setups set ipv6=0)
+uci -q delete network.cfg0f0f15.ipv6 || true
+for sec in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+    if [ "$(uci -q get "network.$sec.name")" = "$WANB_DEV" ]; then
+        uci -q delete "network.$sec.ipv6" || true
+    fi
+done
 
 # ===========================================================================
-# 6. Add wanb to the WAN firewall zone (required for failover)
+# 6. Add wanb/wanb6 to the WAN firewall zone and enable NAT66
 # ===========================================================================
 i=0
 while uci -q get "firewall.@zone[$i]" >/dev/null; do
     if [ "$(uci -q get "firewall.@zone[$i].name")" = "wan" ]; then
-        uci -q del_list "firewall.@zone[$i].network=wanb" || true
-        uci add_list "firewall.@zone[$i].network=wanb"
+        for net in wanb wanb6; do
+            uci -q del_list "firewall.@zone[$i].network=$net" || true
+            uci add_list "firewall.@zone[$i].network=$net"
+        done
+        # NAT66: both ISPs provide their own IPv6 prefix, so masquerade LAN
+        # traffic to the WAN IPv6 address of whichever ISP mwan3 selects.
+        uci set "firewall.@zone[$i].masq6=1"
         break
     fi
     i=$((i + 1))
@@ -298,7 +306,7 @@ uci set mwan3.web_rule_v4.family='ipv4'
 uci set mwan3.web_rule_v4.use_policy='balanced'
 uci set mwan3.web_rule_v4.sticky='0'
 
-# Send IPv6 HTTP/HTTPS traffic through the primary IPv6 WAN.
+# Send IPv6 HTTP/HTTPS traffic through the failover policy (both ISPs).
 uci -q delete mwan3.web_rule_v6 || true
 uci set mwan3.web_rule_v6=rule
 uci set mwan3.web_rule_v6.enabled='1'
@@ -306,7 +314,7 @@ uci set mwan3.web_rule_v6.dest_ip='::/0'
 uci set mwan3.web_rule_v6.proto='tcp'
 uci set mwan3.web_rule_v6.dest_port='80 443'
 uci set mwan3.web_rule_v6.family='ipv6'
-uci set mwan3.web_rule_v6.use_policy='wan_only'
+uci set mwan3.web_rule_v6.use_policy='failover'
 uci set mwan3.web_rule_v6.sticky='0'
 
 # --- Interface tracking (add_list so both tracking IPs are kept) ---
@@ -327,8 +335,6 @@ mwan3_iface wan    ipv4 1.1.1.1 8.8.8.8
 mwan3_iface wanb   ipv4 1.1.1.1 8.8.8.8
 mwan3_iface wan6   ipv6 2606:4700:4700::1111 2001:4860:4860::8888
 mwan3_iface wanb6  ipv6 2606:4700:4700::1111 2001:4860:4860::8888
-uci set mwan3.wanb6.enabled='0'
-uci set mwan3.wanb6.initial_state='offline'
 
 # --- Members (lower metric = higher priority) ---
 mwan3_member() {
@@ -343,6 +349,7 @@ mwan3_member() {
 mwan3_member wan_m1    wan    1
 mwan3_member wan6_m1   wan6   1
 mwan3_member wanb_m2   wanb   2
+mwan3_member wanb6_m2  wanb6  2
 # 75/25 weighted web traffic members
 mwan3_member wan_web_m3   wan    1
 uci set mwan3.wan_web_m3.weight='3'
@@ -376,6 +383,7 @@ uci set mwan3.failover.last_resort='default'
 uci add_list mwan3.failover.use_member='wan_m1'
 uci add_list mwan3.failover.use_member='wan6_m1'
 uci add_list mwan3.failover.use_member='wanb_m2'
+uci add_list mwan3.failover.use_member='wanb6_m2'
 
 # --- Rules ---
 # Tailscale bypass traffic -> failover policy (must come before default rules)
@@ -398,23 +406,26 @@ uci set mwan3.default_rule_v4.proto='all'
 uci set mwan3.default_rule_v4.use_policy='balanced'
 uci set mwan3.default_rule_v4.sticky='1'
 
-# IPv6 default: wan6 only (wanb6 is disabled, so there is no IPv6 failover)
+# IPv6 default: wan6 first, wanb6 on failover
 uci -q delete mwan3.default_rule_v6 || true
 uci set mwan3.default_rule_v6=rule
 uci set mwan3.default_rule_v6.enabled='1'
 uci set mwan3.default_rule_v6.dest_ip='::/0'
 uci set mwan3.default_rule_v6.family='ipv6'
-uci set mwan3.default_rule_v6.use_policy='wan_only'
+uci set mwan3.default_rule_v6.use_policy='failover'
 uci set mwan3.default_rule_v6.sticky='1'
 else
     # No multi-WAN setup: remove stale secondary-WAN and mwan3 configuration.
     uci -q delete network.wanb || true
     uci -q delete network.wanb6 || true
+    uci -q delete network.cfg0f0f15.ipv6 || true
     uci -q delete mwan3 || true
     i=0
     while uci -q get "firewall.@zone[$i]" >/dev/null; do
         if [ "$(uci -q get "firewall.@zone[$i].name")" = "wan" ]; then
             uci -q del_list "firewall.@zone[$i].network=wanb" || true
+            uci -q del_list "firewall.@zone[$i].network=wanb6" || true
+            uci -q delete "firewall.@zone[$i].masq6" || true
             break
         fi
         i=$((i + 1))
@@ -637,7 +648,10 @@ if [ "$INSTALL_USB_BACKUP" = "y" ]; then
 
 # Backup settings twice a day to USB storage
 0 3,15 * * * /root/backup_usb.sh backup >/dev/null 2>&1
-
+EOF
+        fi
+    fi
+fi
 
 # Optional: download and run the firewall setup script, and keep it updated hourly.
 SETUP_FIREWALL="${SETUP_FIREWALL:-n}"
@@ -762,8 +776,6 @@ echo $(tailscale ip -4)
 echo $(tailscale ip -6)
 echo "!!! SETUP THE DNS NAME (AA,AAAA) NOW !!!"
 
-
-
 # --- 13b. Post-commit scripts (can no longer half-commit staged config) ---
 if [ "$USE_MWAN3" = "y" ]; then
     :   # mwan3 restarted in the apply block below
@@ -783,6 +795,30 @@ fi
 if [ "$SETUP_FIREWALL" = "y" ] && [ -n "${SETUP_FIREWALL_HOSTNAME:-}" ]; then
     /root/setup-firewall.sh "$SETUP_FIREWALL_HOSTNAME"
 fi
+
+# --- 13c. Preserve files modified outside /etc/config across sysupgrade ---
+# sysupgrade -b (used by usb-backup.sh) and firmware upgrades only keep
+# /etc/config plus a few base files by default. List every file this script
+# creates or edits outside /etc/config so it survives upgrade/restore.
+PRESERVE_FILES="
+/etc/init.d/tailscale
+/etc/crontabs/root
+/etc/tailscale
+/root/backup_usb.sh
+/root/setup-firewall.sh
+/root/run-at-boot.sh
+"
+if [ "$USE_MWAN3" = "y" ]; then
+    PRESERVE_FILES="$PRESERVE_FILES
+/etc/mwan3.user"
+fi
+touch /etc/sysupgrade.conf
+for f in $PRESERVE_FILES; do
+    [ -e "$f" ] || continue
+    if ! grep -Fqx "$f" /etc/sysupgrade.conf; then
+        printf '%s\n' "$f" >> /etc/sysupgrade.conf
+    fi
+done
 
 # --- 14. Apply services; network change last, detached so SSH drop can't kill it ---
 echo "Setup complete. Reconnect to http://${LAN_IP}/ — network changes apply in 5 seconds."
