@@ -229,8 +229,6 @@ uci set network.wanb.device="$WANB_DEV"
 uci set network.wanb.proto='dhcp'
 uci set network.wanb.metric='20'
 
-uci set network.wan6.metric='15'
-
 # wanb6 stays defined but disabled: OpenWrt cannot run multiple IPv6 WANs
 uci -q delete network.wanb6 || true
 uci set network.wanb6=interface
@@ -238,6 +236,9 @@ uci set network.wanb6.device="$WANB_DEV"
 uci set network.wanb6.proto='dhcpv6'
 uci set network.wanb6.metric='25'
 uci set network.wanb6.enabled='0'
+uci set network.wanb6.disabled='1'
+uci set network.wanb6.auto='0'
+uci set network.wanb6.norelease='1'
 
 # Primary WAN metric must be lower than wanb
 uci set network.wan.metric='10' 2>/dev/null || true
@@ -294,7 +295,7 @@ uci set mwan3.web_rule_v4.dest_ip='0.0.0.0/0'
 uci set mwan3.web_rule_v4.proto='tcp'
 uci set mwan3.web_rule_v4.dest_port='80 443'
 uci set mwan3.web_rule_v4.family='ipv4'
-uci set mwan3.web_rule_v4.use_policy='web_75_25'
+uci set mwan3.web_rule_v4.use_policy='balanced'
 uci set mwan3.web_rule_v4.sticky='0'
 
 # Send IPv6 HTTP/HTTPS traffic through the primary IPv6 WAN.
@@ -327,6 +328,7 @@ mwan3_iface wanb   ipv4 1.1.1.1 8.8.8.8
 mwan3_iface wan6   ipv6 2606:4700:4700::1111 2001:4860:4860::8888
 mwan3_iface wanb6  ipv6 2606:4700:4700::1111 2001:4860:4860::8888
 uci set mwan3.wanb6.enabled='0'
+uci set mwan3.wanb6.initial_state='offline'
 
 # --- Members (lower metric = higher priority) ---
 mwan3_member() {
@@ -355,11 +357,11 @@ uci set mwan3.iot_wan_only.last_resort='unreachable'
 uci add_list mwan3.iot_wan_only.use_member='wan_m1'
 
 # 75/25 IPv4 web policy
-uci -q delete mwan3.web_75_25 || true
-uci set mwan3.web_75_25=policy
-uci set mwan3.web_75_25.last_resort='default'
-uci add_list mwan3.web_75_25.use_member='wan_web_m3'
-uci add_list mwan3.web_75_25.use_member='wanb_web_m1'
+#uci -q delete mwan3.web_75_25 || true
+#uci set mwan3.web_75_25=policy
+#uci set mwan3.web_75_25.last_resort='default'
+#uci add_list mwan3.web_75_25.use_member='wan_web_m3'
+#uci add_list mwan3.web_75_25.use_member='wanb_web_m1'
 
 # --- Policies: wan only, and wan-with-wanb failover (no load balancing) ---
 uci -q delete mwan3.wan_only || true
