@@ -168,6 +168,15 @@ if [ -f "$TS_INIT" ]; then
     fi
 fi
 
+# Disable tailscale stdout/stderr logging in its UCI config
+TS_CFG="/etc/config/tailscale"
+if [ -f "$TS_CFG" ]; then
+    sed -i \
+        -e "s/^\([[:space:]]*option[[:space:]]\+log_stderr[[:space:]]\+\)'1'/\1'0'/" \
+        -e "s/^\([[:space:]]*option[[:space:]]\+log_stdout[[:space:]]\+\)'1'/\1'0'/" \
+        "$TS_CFG"
+fi
+
 # Check if the IPv4 rule already exists
 if ! uci show network | grep -q "network.@rule\[.*\].dest='100.64.0.0/10'"; then
     uci add network rule >/dev/null
@@ -273,6 +282,7 @@ done
 uci -q delete mwan3.globals || true
 uci set mwan3.globals=globals
 uci set mwan3.globals.mmx_mask='0x3F00'
+#uci set mwan3.globals.mmx_mask='0x1F00'
 uci set mwan3.globals.fwmark_rule_base='1100'
 uci set mwan3.globals.ipv6_routing='on'
 uci set mwan3.globals.bypass_network='100.64.0.0/10'
@@ -301,7 +311,7 @@ uci set mwan3.web_rule_v4.enabled='1'
 uci set mwan3.web_rule_v4.src_ip='0.0.0.0/0'
 uci set mwan3.web_rule_v4.dest_ip='0.0.0.0/0'
 uci set mwan3.web_rule_v4.proto='tcp'
-uci set mwan3.web_rule_v4.dest_port='80 443'
+uci set mwan3.web_rule_v4.dest_port='80, 443'
 uci set mwan3.web_rule_v4.family='ipv4'
 uci set mwan3.web_rule_v4.use_policy='balanced'
 uci set mwan3.web_rule_v4.sticky='0'
@@ -312,7 +322,7 @@ uci set mwan3.web_rule_v6=rule
 uci set mwan3.web_rule_v6.enabled='1'
 uci set mwan3.web_rule_v6.dest_ip='::/0'
 uci set mwan3.web_rule_v6.proto='tcp'
-uci set mwan3.web_rule_v6.dest_port='80 443'
+uci set mwan3.web_rule_v6.dest_port='80, 443'
 uci set mwan3.web_rule_v6.family='ipv6'
 uci set mwan3.web_rule_v6.use_policy='failover'
 uci set mwan3.web_rule_v6.sticky='0'
