@@ -72,6 +72,15 @@ ROOT_PASSWORD="${ROOT_PASSWORD:-}"
 
 apk update
 
+# ##############################################################
+# Tailscale Layout / Intention:
+#
+# - ts_bypass - failover, should be very stable for remote access
+#
+# - iot_restr_rule (only 192.168.10.66 - dynanode) - iot_wan_only
+#
+# - everything else = balanced
+
 # ===========================================================================
 # 1. Install mwan3-nft (not in official feed, use community script)
 # ===========================================================================
@@ -328,7 +337,7 @@ uci set mwan3.web_rule_v6.dest_ip='::/0'
 uci set mwan3.web_rule_v6.proto='tcp'
 uci set mwan3.web_rule_v6.dest_port='80, 443'
 uci set mwan3.web_rule_v6.family='ipv6'
-uci set mwan3.web_rule_v6.use_policy='failover'
+uci set mwan3.web_rule_v6.use_policy='balanced'
 uci set mwan3.web_rule_v6.sticky='0'
 
 # --- Interface tracking (add_list so both tracking IPs are kept) ---
@@ -426,7 +435,7 @@ uci set mwan3.default_rule_v6=rule
 uci set mwan3.default_rule_v6.enabled='1'
 uci set mwan3.default_rule_v6.dest_ip='::/0'
 uci set mwan3.default_rule_v6.family='ipv6'
-uci set mwan3.default_rule_v6.use_policy='failover'
+uci set mwan3.default_rule_v6.use_policy='balanced'
 uci set mwan3.default_rule_v6.sticky='1'
 else
     # No multi-WAN setup: remove stale secondary-WAN and mwan3 configuration.
