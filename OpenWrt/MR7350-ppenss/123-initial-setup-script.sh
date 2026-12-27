@@ -457,6 +457,8 @@ while uci -q delete network.@bridge-vlan[0]; do :; done
 uci -q delete network.br_lan || true
 uci -q delete network.vlan1 || true
 uci -q delete network.vlan_iot || true
+uci -q delete network.br_home || true
+uci -q delete network.br_iot || true
 
 # Bridge with VLAN filtering enabled
 uci set network.br_lan=device
@@ -484,16 +486,28 @@ for p in $LAN_DEV_PORTS; do
     uci add_list network.vlan_iot.ports="${p}:t"
 done
 
-# Apply the requested LAN address and attach LAN to VLAN 1.
+# Wi-Fi SSIDs join these small bridges instead of br-lan. br-lan then holds only
+# wired ports, which LuCI's Switch/VLAN page requires.
+uci set network.br_home=device
+uci set network.br_home.type='bridge'
+uci set network.br_home.name='br-home'
+uci add_list network.br_home.ports='br-lan.1'
+
+uci set network.br_iot=device
+uci set network.br_iot.type='bridge'
+uci set network.br_iot.name='br-iot'
+uci add_list network.br_iot.ports="br-lan.${IOT_VLAN}"
+
+# Apply the requested LAN address and attach LAN to VLAN 1 (through br-home).
 uci set network.lan.ipaddr="$LAN_IP"
 uci set network.lan.netmask="$LAN_NETMASK"
-uci set network.lan.device='br-lan.1'
+uci set network.lan.device='br-home'
 uci set network.lan.netmask="$LAN_NETMASK"
 
-# IoT interface on br-lan.<vlan>, separate subnet
+# IoT interface on br-iot (VLAN ${IOT_VLAN}), separate subnet
 uci -q delete network.iot || true
 uci set network.iot=interface
-uci set network.iot.device="br-lan.${IOT_VLAN}"
+uci set network.iot.device='br-iot'
 uci set network.iot.proto='static'
 uci set network.iot.ipaddr="$IOT_IP"
 uci set network.iot.netmask="$IOT_NETMASK"
