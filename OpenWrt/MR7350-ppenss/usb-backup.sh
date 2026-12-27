@@ -1,6 +1,6 @@
 #!/bin/sh
 # usb-backup.sh - OpenWrt backups to a USB drive
-# Usage: usb-backup.sh {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|restore}
+# Usage: usb-backup.sh {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|backup-mwan3|restore-mwan3|restore}
 
 MOUNT_POINT="/mnt/usb"
 BACKUP_DIR="$MOUNT_POINT/openwrt_backups"
@@ -11,14 +11,16 @@ DDNS_BACKUP="$BACKUP_DIR/ddns.conf"
 DDNS_CONFIG="/etc/config/ddns"
 HTTPS_DNS_PROXY_BACKUP="$BACKUP_DIR/https_dns_proxy.conf"
 HTTPS_DNS_PROXY_CONFIG="/etc/config/https-dns-proxy"
+MWAN3_BACKUP="$BACKUP_DIR/mwan3.txt"
+MWAN3_CONFIG="/etc/config/mwan3"
 TAILSCALE_CONFIG="/etc/tailscale"
 WEB_LINK="/www/backups"
-KEEP=30
+KEEP=14
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 usage() {
-    echo "Usage: $0 {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|restore}" >&2
+    echo "Usage: $0 {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|backup-mwan3|restore-mwan3|restore}" >&2
     exit 1
 }
 
@@ -94,6 +96,7 @@ do_backup() {
     do_backup_ddns
     do_backup_tailscale
     do_backup_https_dns_proxy
+    do_backup_mwan3
 }
 
 # Print only the "config host" (static lease) sections
@@ -179,6 +182,36 @@ do_restore_https_dns_proxy() {
     echo "Restored HTTPS DNS Proxy config from $HTTPS_DNS_PROXY_BACKUP"
 }
 
+do_backup_mwan3() {
+    [ -f "$MWAN3_CONFIG" ] || { echo "mwan3 config not found; skipping mwan3 backup." >&2; return 0; }
+
+    tmp="$MWAN3_BACKUP.tmp"
+    cp "$MWAN3_CONFIG" "$tmp" || die "Could not write $tmp"
+    rm -f "$MWAN3_BACKUP"
+    mv "$tmp" "$MWAN3_BACKUP" || die "Could not save $MWAN3_BACKUP"
+    chmod 644 "$MWAN3_BACKUP" 2>/dev/null
+    sync
+    echo "Saved mwan3 config to $MWAN3_BACKUP"
+}
+
+do_restore_mwan3() {
+    [ -s "$MWAN3_BACKUP" ] || die "$MWAN3_BACKUP is missing or empty."
+
+    safety="/tmp/mwan3.before-restore"
+    cp "$MWAN3_CONFIG" "$safety" 2>/dev/null || die "Could not make a safety copy."
+    cp "$MWAN3_BACKUP" "$MWAN3_CONFIG" || die "Could not restore $MWAN3_CONFIG"
+
+    if command -v uci >/dev/null 2>&1 && ! uci -q export mwan3 >/dev/null; then
+        cp "$safety" "$MWAN3_CONFIG"
+        die "Restored mwan3 config was invalid; original config put back."
+    fi
+
+    if [ -x /etc/init.d/mwan3 ]; then
+        /etc/init.d/mwan3 restart || die "mwan3 restart failed. Original config: $safety"
+    fi
+    echo "Restored mwan3 config from $MWAN3_BACKUP"
+}
+
 do_backup_tailscale() {
     [ -d "$TAILSCALE_CONFIG" ] || { echo "Tailscale config folder not found; skipping Tailscale backup." >&2; return 0; }
 
@@ -211,6 +244,7 @@ do_restore() {
     do_restore_ddns
     do_restore_tailscale
     do_restore_https_dns_proxy
+    do_restore_mwan3
     do_restore_dhcp
 }
 
@@ -282,7 +316,7 @@ do_restore_dhcp() {
 [ $# -eq 0 ] && { echo "ERROR: No option was selected." >&2; usage; }
 [ $# -eq 1 ] || usage
 case "$1" in
-    backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|restore) ;;
+    backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|backup-mwan3|restore-mwan3|restore) ;;
     *) echo "ERROR: Unknown option: $1" >&2; usage ;;
 esac
 
@@ -298,5 +332,7 @@ case "$1" in
     restore-tailscale) do_restore_tailscale ;;
     backup-https-dns-proxy)  do_backup_https_dns_proxy ;;
     restore-https-dns-proxy) do_restore_https_dns_proxy ;;
+    backup-mwan3)      do_backup_mwan3 ;;
+    restore-mwan3)     do_restore_mwan3 ;;
     restore)           do_restore ;;
 esac

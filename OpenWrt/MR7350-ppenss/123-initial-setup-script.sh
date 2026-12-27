@@ -288,155 +288,147 @@ done
 # ===========================================================================
 # 7. Configure mwan3: interfaces, members, policies, rules
 # ===========================================================================
-uci -q delete mwan3.globals || true
-uci set mwan3.globals=globals
-uci set mwan3.globals.mmx_mask='0x3F00'
-#uci set mwan3.globals.mmx_mask='0x1F00'
-uci set mwan3.globals.fwmark_rule_base='1100'
-uci set mwan3.globals.ipv6_routing='on'
-uci set mwan3.globals.bypass_network='100.64.0.0/10'
+# Write the whole file, so none of the package's example policies or rules
+# are left behind.
+IOT_WAN_ONLY_IP="${IOT_WAN_ONLY_IP:-192.168.10.66}"   # only uses wan/wan6
+FAILOVER_IP="${FAILOVER_IP:-10.0.0.77}"              # wan first, wanb on failure
 
-# Restrict the complete IPv4 IoT subnet to the primary WAN.
-uci -q delete mwan3.iot_restr_rule || true
-uci set mwan3.iot_restr_rule=rule
-uci set mwan3.iot_restr_rule.enabled='1'
-IOT_CALC=$(ipcalc.sh "$IOT_IP" "$IOT_NETMASK" 2>/dev/null)
-IOT_NETWORK=$(printf '%s\n' "$IOT_CALC" | sed -n 's/^NETWORK=//p')
-IOT_PREFIX=$(printf '%s\n' "$IOT_CALC" | sed -n 's/^PREFIX=//p')
+uci -q revert mwan3 || true
+cat > /etc/config/mwan3 <<EOF
+config globals 'globals'
+	option mmx_mask '0x1F00'
+	option fwmark_rule_base '1100'
+	option unreachable_rule_base '1200'
+	list rt_table_lookup '52'
+	list bypass_network '100.64.0.0/10'
 
-if [ -n "$IOT_NETWORK" ] && [ -n "$IOT_PREFIX" ]; then
-    IOT_CIDR="${IOT_NETWORK}/${IOT_PREFIX}"
-else
-    IOT_CIDR="$IOT_IP/32"
-fi
-#uci set mwan3.iot_restr_rule.src_ip="$IOT_CIDR"
+# ---------- Interfaces ----------
 
-uci set mwan3.iot_restr_rule.src_ip="192.168.10.66"
+config interface 'wan'
+	option enabled '1'
+	option family 'ipv4'
+	list track_ip '1.1.1.1'
+	list track_ip '8.8.8.8'
+	option reliability '1'
+	option up '5'
+	option down '5'
 
-uci set mwan3.iot_restr_rule.family='ipv4'
-uci set mwan3.iot_restr_rule.use_policy='iot_wan_only'
-uci set mwan3.iot_restr_rule.sticky='0'
+config interface 'wan6'
+	option enabled '1'
+	option family 'ipv6'
+	list track_ip '2606:4700:4700::1111'
+	list track_ip '2001:4860:4860::8888'
+	option reliability '1'
+	option up '5'
+	option down '5'
 
-# Send IPv4 HTTP/HTTPS traffic through the 75/25 weighted policy.
-uci -q delete mwan3.web_rule_v4 || true
-uci set mwan3.web_rule_v4=rule
-uci set mwan3.web_rule_v4.enabled='1'
-uci set mwan3.web_rule_v4.src_ip='0.0.0.0/0'
-uci set mwan3.web_rule_v4.dest_ip='0.0.0.0/0'
-uci set mwan3.web_rule_v4.proto='tcp'
-uci set mwan3.web_rule_v4.dest_port='80, 443'
-uci set mwan3.web_rule_v4.family='ipv4'
-uci set mwan3.web_rule_v4.use_policy='balanced'
-uci set mwan3.web_rule_v4.sticky='0'
+config interface 'wanb'
+	option enabled '1'
+	option family 'ipv4'
+	list track_ip '1.1.1.1'
+	list track_ip '8.8.8.8'
+	option reliability '1'
+	option up '5'
+	option down '5'
 
-# Send IPv6 HTTP/HTTPS traffic through the failover policy (both ISPs).
-uci -q delete mwan3.web_rule_v6 || true
-uci set mwan3.web_rule_v6=rule
-uci set mwan3.web_rule_v6.enabled='1'
-uci set mwan3.web_rule_v6.dest_ip='::/0'
-uci set mwan3.web_rule_v6.proto='tcp'
-uci set mwan3.web_rule_v6.dest_port='80, 443'
-uci set mwan3.web_rule_v6.family='ipv6'
-uci set mwan3.web_rule_v6.use_policy='balanced'
-uci set mwan3.web_rule_v6.sticky='0'
+config interface 'wanb6'
+	option enabled '1'
+	option family 'ipv6'
+	list track_ip '2606:4700:4700::1111'
+	list track_ip '2001:4860:4860::8888'
+	option reliability '1'
+	option up '5'
+	option down '5'
 
-# --- Interface tracking (add_list so both tracking IPs are kept) ---
-mwan3_iface() {
-    # $1 = name, $2 = family, $3 / $4 = track IPs
-    uci -q delete "mwan3.$1" || true
-    uci set "mwan3.$1=interface"
-    uci set "mwan3.$1.enabled=1"
-    uci set "mwan3.$1.family=$2"
-    uci add_list "mwan3.$1.track_ip=$3"
-    uci add_list "mwan3.$1.track_ip=$4"
-    uci set "mwan3.$1.reliability=2"
-    uci set "mwan3.$1.up=5"
-    uci set "mwan3.$1.down=5"
-}
+# ---------- Members ----------
 
-mwan3_iface wan    ipv4 1.1.1.1 8.8.8.8
-mwan3_iface wanb   ipv4 1.1.1.1 8.8.8.8
-mwan3_iface wan6   ipv6 2606:4700:4700::1111 2001:4860:4860::8888
-mwan3_iface wanb6  ipv6 2606:4700:4700::1111 2001:4860:4860::8888
+config member 'wan_m1'
+	option interface 'wan'
+	option metric '1'
+	option weight '1'
 
-# --- Members (lower metric = higher priority) ---
-mwan3_member() {
-    # $1 = name, $2 = interface, $3 = metric
-    uci -q delete "mwan3.$1" || true
-    uci set "mwan3.$1=member"
-    uci set "mwan3.$1.interface=$2"
-    uci set "mwan3.$1.metric=$3"
-    uci set "mwan3.$1.weight=1"
-}
+config member 'wan6_m1'
+	option interface 'wan6'
+	option metric '1'
+	option weight '1'
 
-mwan3_member wan_m1    wan    1
-mwan3_member wan6_m1   wan6   1
-mwan3_member wanb_m2   wanb   2
-mwan3_member wanb6_m2  wanb6  2
-# 75/25 weighted web traffic members
-mwan3_member wan_web_m3   wan    1
-uci set mwan3.wan_web_m3.weight='3'
+config member 'wanb_m1'
+	option interface 'wanb'
+	option metric '1'
+	option weight '1'
 
-mwan3_member wanb_web_m1  wanb   1
-uci set mwan3.wanb_web_m1.weight='1'
+config member 'wanb6_m1'
+	option interface 'wanb6'
+	option metric '1'
+	option weight '1'
 
-# IPv4 WAN-only policy for IoT traffic
-uci -q delete mwan3.iot_wan_only || true
-uci set mwan3.iot_wan_only=policy
-uci set mwan3.iot_wan_only.last_resort='unreachable'
-uci add_list mwan3.iot_wan_only.use_member='wan_m1'
+config member 'wanb_m2'
+	option interface 'wanb'
+	option metric '2'
+	option weight '1'
 
-# 75/25 IPv4 web policy
-#uci -q delete mwan3.web_75_25 || true
-#uci set mwan3.web_75_25=policy
-#uci set mwan3.web_75_25.last_resort='default'
-#uci add_list mwan3.web_75_25.use_member='wan_web_m3'
-#uci add_list mwan3.web_75_25.use_member='wanb_web_m1'
+config member 'wanb6_m2'
+	option interface 'wanb6'
+	option metric '2'
+	option weight '1'
 
-# --- Policies: wan only, and wan-with-wanb failover (no load balancing) ---
-uci -q delete mwan3.wan_only || true
-uci set mwan3.wan_only=policy
-uci set mwan3.wan_only.last_resort='default'
-uci add_list mwan3.wan_only.use_member='wan_m1'
-uci add_list mwan3.wan_only.use_member='wan6_m1'
+# ---------- Policies ----------
 
-uci -q delete mwan3.failover || true
-uci set mwan3.failover=policy
-uci set mwan3.failover.last_resort='default'
-uci add_list mwan3.failover.use_member='wan_m1'
-uci add_list mwan3.failover.use_member='wan6_m1'
-uci add_list mwan3.failover.use_member='wanb_m2'
-uci add_list mwan3.failover.use_member='wanb6_m2'
+config policy 'balanced'
+	option last_resort 'default'
+	list use_member 'wan_m1'
+	list use_member 'wanb_m1'
+	list use_member 'wan6_m1'
+	list use_member 'wanb6_m1'
 
-# --- Rules ---
-# Tailscale bypass traffic -> failover policy (must come before default rules)
-uci -q delete mwan3.ts_bypass || true
-uci set mwan3.ts_bypass=rule
-uci set mwan3.ts_bypass.enabled='1'
-uci set mwan3.ts_bypass.fwmark='0x80000'
-uci set mwan3.ts_bypass.fwmask='0xff0000'
-uci set mwan3.ts_bypass.family='any'
-uci set mwan3.ts_bypass.use_policy='failover'
-uci set mwan3.ts_bypass.sticky='0'
+config policy 'failover'
+	option last_resort 'default'
+	list use_member 'wan_m1'
+	list use_member 'wan6_m1'
+	list use_member 'wanb_m2'
+	list use_member 'wanb6_m2'
 
-# IPv4 default: wan first, wanb only if wan is down (no load balancing)
-uci -q delete mwan3.default_rule_v4 || true
-uci set mwan3.default_rule_v4=rule
-uci set mwan3.default_rule_v4.enabled='1'
-uci set mwan3.default_rule_v4.dest_ip='0.0.0.0/0'
-uci set mwan3.default_rule_v4.family='ipv4'
-uci set mwan3.default_rule_v4.proto='all'
-uci set mwan3.default_rule_v4.use_policy='balanced'
-uci set mwan3.default_rule_v4.sticky='1'
+config policy 'iot_wan_only'
+	option last_resort 'unreachable'
+	list use_member 'wan_m1'
+	list use_member 'wan6_m1'
 
-# IPv6 default: wan6 first, wanb6 on failover
-uci -q delete mwan3.default_rule_v6 || true
-uci set mwan3.default_rule_v6=rule
-uci set mwan3.default_rule_v6.enabled='1'
-uci set mwan3.default_rule_v6.dest_ip='::/0'
-uci set mwan3.default_rule_v6.family='ipv6'
-uci set mwan3.default_rule_v6.use_policy='balanced'
-uci set mwan3.default_rule_v6.sticky='1'
+# ---------- Rules (first match wins) ----------
+
+config rule 'ts_bypass'
+	option fwmark '0x80000'
+	option fwmask '0xff0000'
+	option family 'any'
+	option proto 'all'
+	option use_policy 'failover'
+
+config rule 'iot_restr_rule'
+	option src_ip '$IOT_WAN_ONLY_IP'
+	option family 'ipv4'
+	option proto 'all'
+	option use_policy 'iot_wan_only'
+
+config rule 'wan_failover'
+	option src_ip '$FAILOVER_IP'
+	option family 'ipv4'
+	option proto 'all'
+	option use_policy 'failover'
+
+config rule 'default_rule_v4'
+	option dest_ip '0.0.0.0/0'
+	option family 'ipv4'
+	option proto 'all'
+	option sticky '1'
+	option use_policy 'balanced'
+
+config rule 'default_rule_v6'
+	option dest_ip '::/0'
+	option family 'ipv6'
+	option proto 'all'
+	option sticky '1'
+	option use_policy 'balanced'
+EOF
+
 else
     # No multi-WAN setup: remove stale secondary-WAN and mwan3 configuration.
     uci -q delete network.wanb || true
@@ -849,9 +841,10 @@ echo "Setup complete. Reconnect to http://${LAN_IP}/ — network changes apply i
   sleep 5
   /etc/init.d/firewall reload
   /etc/init.d/dnsmasq restart
-  [ "$USE_MWAN3" = "y" ] && /etc/init.d/mwan3 restart
   /sbin/wifi reload
   /etc/init.d/network reload
+  # restart mwan3 last, once wanb/wanb6 exist
+  [ "$USE_MWAN3" = "y" ] && sleep 15 && /etc/init.d/mwan3 restart
 ) </dev/null >/tmp/setup-apply.log 2>&1 &
 
 exit 0
