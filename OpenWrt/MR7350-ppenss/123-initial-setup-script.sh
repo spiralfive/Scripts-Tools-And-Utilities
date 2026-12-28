@@ -21,6 +21,42 @@ IOT_VLAN="10"                      # change to 20 if you want VLAN 20 instead
 IOT_DHCP_START="100"
 IOT_DHCP_LIMIT="150"
 
+# Need to update the system before we begin - this is necessary because the use of snapshot packages
+# if the system is not updated, the script will fail to install packages.
+
+# Run the check and capture output
+CHECK_OUTPUT=$(ppe-update check 2>&1) || {
+    echo "Failed to run 'ppe-update check':"
+    echo "$CHECK_OUTPUT"
+    exit 1
+}
+
+echo "$CHECK_OUTPUT"
+
+# Determine whether an update is available
+case "$CHECK_OUTPUT" in
+    *"update available"*)
+        printf "\nAn update is available. Proceed with 'ppe-update update'? [Y/n]: "
+        read -r ANSWER
+        case "$ANSWER" in
+            Y|y|"")
+                echo "Running ppe-update update ..."
+                ppe-update update
+                ;;
+            *)
+                echo "Update cancelled."
+                ;;
+        esac
+        ;;
+    *"up to date"*)
+        echo "System is already up to date."
+        ;;
+    *)
+        echo "Could not determine update status from the output above."
+        exit 1
+        ;;
+esac
+
 USE_MWAN3="${USE_MWAN3:-}"
 if [ -z "$USE_MWAN3" ] && [ -t 0 ]; then
     printf 'Use mwan3 for multiple WANs? [y/N]: '
