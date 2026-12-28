@@ -25,11 +25,7 @@ IOT_DHCP_LIMIT="150"
 # if the system is not updated, the script will fail to install packages.
 
 # Run the check and capture output
-CHECK_OUTPUT=$(ppe-update check 2>&1) || {
-    echo "Failed to run 'ppe-update check':"
-    echo "$CHECK_OUTPUT"
-    exit 1
-}
+CHECK_OUTPUT=$(ppe-update check 2>&1)
 
 echo "$CHECK_OUTPUT"
 
@@ -107,15 +103,6 @@ IOT_KEY="${IOT_KEY:-123DefaultPasword}"
 ROOT_PASSWORD="${ROOT_PASSWORD:-}"
 
 apk update
-
-# ##############################################################
-# Tailscale Layout / Intention:
-#
-# - ts_bypass - failover, should be very stable for remote access
-#
-# - iot_restr_rule (only 192.168.10.66 - dynanode) - iot_wan_only
-#
-# - everything else = balanced
 
 # ===========================================================================
 # 1. Install mwan3-nft (not in official feed, use community script)
