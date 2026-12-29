@@ -1,6 +1,6 @@
 #!/bin/sh
 # usb-backup.sh - OpenWrt backups to a USB drive
-# Usage: usb-backup.sh {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|backup-mwan3|restore-mwan3|restore}
+# Usage: usb-backup.sh {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|backup-mwan3|restore-mwan3|mount|restore}
 
 MOUNT_POINT="/mnt/usb"
 BACKUP_DIR="$MOUNT_POINT/openwrt_backups"
@@ -20,7 +20,7 @@ KEEP=14
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 usage() {
-    echo "Usage: $0 {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|backup-mwan3|restore-mwan3|restore}" >&2
+    echo "Usage: $0 {backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|backup-mwan3|restore-mwan3|mount|restore}" >&2
     exit 1
 }
 
@@ -316,7 +316,7 @@ do_restore_dhcp() {
 [ $# -eq 0 ] && { echo "ERROR: No option was selected." >&2; usage; }
 [ $# -eq 1 ] || usage
 case "$1" in
-    backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|backup-mwan3|restore-mwan3|restore) ;;
+    backup|backup-dhcp|restore-dhcp|backup-ddns|restore-ddns|backup-tailscale|restore-tailscale|backup-https-dns-proxy|restore-https-dns-proxy|backup-mwan3|restore-mwan3|mount|restore) ;;
     *) echo "ERROR: Unknown option: $1" >&2; usage ;;
 esac
 
@@ -334,5 +334,6 @@ case "$1" in
     restore-https-dns-proxy) do_restore_https_dns_proxy ;;
     backup-mwan3)      do_backup_mwan3 ;;
     restore-mwan3)     do_restore_mwan3 ;;
+    mount)             echo "USB drive ready at $MOUNT_POINT" ;;
     restore)           do_restore ;;
 esac

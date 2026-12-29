@@ -32,20 +32,11 @@ echo "$CHECK_OUTPUT"
 # Determine whether an update is available
 case "$CHECK_OUTPUT" in
     *"update available"*)
-        printf "\nAn update is available. Proceed with 'ppe-update update'? [Y/n]: "
+        printf "\nAn update is available. You should update in the GUI before running this script. You may run into issues otherwise! "
         read -r ANSWER
-        case "$ANSWER" in
-            Y|y|"")
-                echo "Running ppe-update update ..."
-                ppe-update update
-                ;;
-            *)
-                echo "Update cancelled."
-                ;;
-        esac
         ;;
     *"up to date"*)
-        echo "System is already up to date."
+        echo "System is already up to date. You should be safe to proceed."
         ;;
     *)
         echo "Could not determine update status from the output above."
@@ -90,6 +81,16 @@ uci set system.@system[0].timezone='EST5EDT,M3.2.0,M11.1.0'
 # Provide local time server
 uci set system.ntp.enabled='0'
 uci set system.ntp.enable_server='1'
+
+uci del system.ntp.enabled
+uci set system.cfg01e48a.log_proto='udp'
+uci set system.cfg01e48a.conloglevel='8'
+uci del system.ntp.server
+uci add_list system.ntp.server='0.openwrt.pool.ntp.org'
+uci add_list system.ntp.server='1.openwrt.pool.ntp.org'
+uci add_list system.ntp.server='2.openwrt.pool.ntp.org'
+uci add_list system.ntp.server='3.openwrt.pool.ntp.org'
+uci add_list system.ntp.server='time.cloudflare.com'
 
 # LAN / IoT settings are prompted when interactive; env vars pre-seed the answers.
 LAN_IP="${LAN_IP:-10.0.0.1}"
@@ -630,7 +631,7 @@ for r in radio0 radio1; do
     uci -q delete "wireless.${r}.disabled" || true
 
     uci set "wireless.default_${r}.ssid=$LAN_SSID"
-    uci set "wireless.default_${r}.encryption=sae-compat"
+    uci set "wireless.default_${r}.encryption=psk2"
     uci set "wireless.default_${r}.key=$LAN_KEY"
     uci set "wireless.default_${r}.disabled=0"
 done
@@ -645,6 +646,11 @@ for r in radio0 radio1; do
     uci set "wireless.iot_${r}.key=$IOT_KEY"
     uci set "wireless.iot_${r}.network=iot"
 done
+
+# Allow b data rates for compatibility with humidifier
+uci set wireless.radio1.txpower='29'
+uci set wireless.radio1.htmode='HE20'
+uci set wireless.radio1.legacy_rates='1'
 
 # Optional: add the mwan3 failover notification script.
 if [ "$USE_MWAN3" = "y" ]; then
