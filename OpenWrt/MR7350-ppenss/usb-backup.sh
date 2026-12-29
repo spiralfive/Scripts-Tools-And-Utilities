@@ -47,6 +47,13 @@ mounted_source() {
 }
 
 prepare_drive() {
+
+    echo ---------------------------------------------------------------------------------------------
+    echo This may fail if this is being run from the init script because the device requires a reboot!
+    echo If that happens, reboot and try running this command again:
+    echo /root/backup_usb.sh restore
+    echo ---------------------------------------------------------------------------------------------
+
     devices="$(find_usb_devices)"
     [ -n "$devices" ] || die "No USB drive detected."
 
