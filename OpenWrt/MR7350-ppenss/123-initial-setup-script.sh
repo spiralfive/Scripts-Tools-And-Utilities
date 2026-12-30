@@ -320,7 +320,7 @@ FAILOVER_IP="${FAILOVER_IP:-10.0.0.77, 10.0.0.33}"   # wan first, wanb on failur
 uci -q revert mwan3 || true
 cat > /etc/config/mwan3 <<EOF
 config globals 'globals'
-	option mmx_mask '0x1F00'
+	option mmx_mask '0x3F00'
 	option fwmark_rule_base '1100'
 	option unreachable_rule_base '1200'
 	list rt_table_lookup '52'
