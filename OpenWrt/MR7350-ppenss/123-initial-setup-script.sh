@@ -315,7 +315,7 @@ done
 # Write the whole file, so none of the package's example policies or rules
 # are left behind.
 IOT_WAN_ONLY_IP="${IOT_WAN_ONLY_IP:-192.168.10.66}"   # only uses wan/wan6
-FAILOVER_IP="${FAILOVER_IP:-10.0.0.77}"              # wan first, wanb on failure
+FAILOVER_IP="${FAILOVER_IP:-10.0.0.77, 10.0.0.33}"   # wan first, wanb on failure
 
 uci -q revert mwan3 || true
 cat > /etc/config/mwan3 <<EOF
