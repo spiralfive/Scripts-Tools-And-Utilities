@@ -4,7 +4,11 @@
 # directory listing page.
 #
 # Usage:   router-backup.sh <subfolder> <listing-url>
-# Example: router-backup.sh RobinRoad http://10.0.0.1/backups
+# Example: router-backup.sh RobinRoad https://10.0.0.1/backups
+#
+# Actual reference CRON command:
+# rm -f /tmp/backup-openwrt.sh && wget -O /tmp/backup-openwrt.sh 'https://github.com/spiralfive/Scripts-Tools-And-Utilities/raw/refs/heads/main/OpenWrt/MR7350-ppenss/omv-backup.sh' && sh /tmp/backup-openwrt.sh "RobinRoad/MR7340" https://10.0.0.1/backups
+# rm -f /tmp/backup-openwrt.sh && wget -O /tmp/backup-openwrt.sh 'https://github.com/spiralfive/Scripts-Tools-And-Utilities/raw/refs/heads/main/OpenWrt/MR7350-ppenss/omv-backup.sh' && sh /tmp/backup-openwrt.sh "Plantation/MR7340" https://tailscale.pt.acld.cc/backups
 
 set -eu
 
