@@ -29,10 +29,6 @@ command -v wget >/dev/null || die "wget is not installed (apt install wget)"
 DEST="$BASE_DIR/$SUBDIR"
 mkdir -p "$DEST"
 
-fetch() {
-    wget --quiet --timeout=15 --tries=3 "$@"
-}
-
 TMP=""
 trap '[ -z "$TMP" ] || rm -f "$TMP"' EXIT
 
@@ -41,7 +37,7 @@ trap '[ -z "$TMP" ] || rm -f "$TMP"' EXIT
 download() {
     local name="$1" target="${2:-$1}"
     TMP="$(mktemp "$DEST/.download.XXXXXX")"
-    fetch --output-document="$TMP" "$URL$name" || die "Download failed: $name"
+    wget --quiet --timeout=15 --tries=3 --output-document="$TMP" "$URL$name" || die "Download failed: $name"
     [ -s "$TMP" ] || die "Downloaded file is empty: $name"
     if [[ "$name" == *.tar.gz ]]; then
         gzip -t "$TMP" || die "Downloaded archive is corrupt: $name"
@@ -52,7 +48,7 @@ download() {
     echo "Saved: $DEST/$target (from $name)"
 }
 
-PAGE="$(fetch --output-document=- "$URL")" || die "Could not load listing: $URL"
+PAGE="$(wget --quiet --timeout=15 --tries=3 --output-document=- "$URL")" || die "Could not load listing: $URL"
 
 # Pull out each link target and keep only the file name.
 FILES="$(printf '%s\n' "$PAGE" \
