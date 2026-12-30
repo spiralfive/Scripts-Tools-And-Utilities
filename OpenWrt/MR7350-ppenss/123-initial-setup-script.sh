@@ -314,8 +314,8 @@ done
 # ===========================================================================
 # Write the whole file, so none of the package's example policies or rules
 # are left behind.
-IOT_WAN_ONLY_IP="${IOT_WAN_ONLY_IP:-192.168.10.66}"   # only uses wan/wan6
-FAILOVER_IP="${FAILOVER_IP:-10.0.0.77, 10.0.0.33}"   # wan first, wanb on failure
+WAN_ONLY_IPS_NO_FAILOVER="${WAN_ONLY_IPS_NO_FAILOVER:-192.168.10.66}"   # only uses wan/wan6
+FAILOVER_IPS_NO_LOAD_BAL="${FAILOVER_IPS_NO_LOAD_BAL:-10.0.0.77, 10.0.0.33}"   # wan first, wanb on failure
 
 uci -q revert mwan3 || true
 cat > /etc/config/mwan3 <<EOF
@@ -412,7 +412,7 @@ config policy 'failover'
 	list use_member 'wanb_m2'
 	list use_member 'wanb6_m2'
 
-config policy 'iot_wan_only'
+config policy 'wan_only'
 	option last_resort 'unreachable'
 	list use_member 'wan_m1'
 	list use_member 'wan6_m1'
@@ -426,14 +426,14 @@ config rule 'ts_bypass'
 	option proto 'all'
 	option use_policy 'failover'
 
-config rule 'iot_restr_rule'
-	option src_ip '$IOT_WAN_ONLY_IP'
+config rule 'wan_only_rule'
+	option src_ip '$WAN_ONLY_IPS_NO_FAILOVER'
 	option family 'ipv4'
 	option proto 'all'
-	option use_policy 'iot_wan_only'
+	option use_policy 'wan_only'
 
 config rule 'wan_failover'
-	option src_ip '$FAILOVER_IP'
+	option src_ip '$FAILOVER_IPS_NO_LOAD_BAL'
 	option family 'ipv4'
 	option proto 'all'
 	option use_policy 'failover'
