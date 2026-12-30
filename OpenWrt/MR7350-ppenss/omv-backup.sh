@@ -1,12 +1,12 @@
-#!/usr/bin/env bash
+#!/bin/sh
 #
-# Download the newest .tar.gz backup and every .txt file from a
+# Download the newest .tar.gz backup and every .txt and .conf file from a
 # directory listing page.
 #
 # Usage:   router-backup.sh <subfolder> <listing-url>
 # Example: router-backup.sh RobinRoad http://10.0.0.1/backups
 
-set -euo pipefail
+set -eu
 
 BASE_DIR="/srv/dev-disk-by-uuid-41b5de0e-926e-4f12-8d6b-39b4ff4fffa5/Backups/Router"
 
@@ -39,16 +39,16 @@ download() {
     TMP="$(mktemp "$DEST/.download.XXXXXX")"
     wget --no-check-certificate --quiet --timeout=15 --tries=3 --output-document="$TMP" "$URL$name" || die "Download failed: $name"
     [ -s "$TMP" ] || die "Downloaded file is empty: $name"
-    if [[ "$name" == *.tar.gz ]]; then
-        gzip -t "$TMP" || die "Downloaded archive is corrupt: $name"
-    fi
+    case "$name" in
+        *.tar.gz) gzip -t "$TMP" || die "Downloaded archive is corrupt: $name" ;;
+    esac
     chmod 644 "$TMP"
     mv -f "$TMP" "$DEST/$target"
     TMP=""
     echo "Saved: $DEST/$target (from $name)"
 }
 
-PAGE="$(wget --no-check-certificate --timeout=15 --tries=3 --output-document=- "$URL")" || die "Could not load listing: $URL"
+PAGE="$(wget --no-check-certificate --quiet --timeout=15 --tries=3 --output-document=- "$URL")" || die "Could not load listing: $URL"
 
 # Pull out each link target and keep only the file name.
 FILES="$(printf '%s\n' "$PAGE" \
@@ -66,9 +66,11 @@ NEWEST="$(printf '%s\n' "$FILES" \
 # Always saved under the same name, replacing the previous copy.
 download "$NEWEST" backup-latest.tar.gz
 
-# Text files keep the same name each day, so always refresh them.
+# Text and config files keep the same name, so always refresh them.
 while IFS= read -r name; do
-    if [[ "$name" == *.conf ]]; then
-        download "$name"
-    fi
-done <<< "$FILES"
+    case "$name" in
+        *.txt|*.conf) download "$name" ;;
+    esac
+done <<EOT
+$FILES
+EOT
