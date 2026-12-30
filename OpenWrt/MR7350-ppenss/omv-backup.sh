@@ -37,7 +37,7 @@ trap '[ -z "$TMP" ] || rm -f "$TMP"' EXIT
 download() {
     local name="$1" target="${2:-$1}"
     TMP="$(mktemp "$DEST/.download.XXXXXX")"
-    wget --quiet --timeout=15 --tries=3 --output-document="$TMP" "$URL$name" || die "Download failed: $name"
+    wget --no-check-certificate --quiet --timeout=15 --tries=3 --output-document="$TMP" "$URL$name" || die "Download failed: $name"
     [ -s "$TMP" ] || die "Downloaded file is empty: $name"
     if [[ "$name" == *.tar.gz ]]; then
         gzip -t "$TMP" || die "Downloaded archive is corrupt: $name"
@@ -48,7 +48,7 @@ download() {
     echo "Saved: $DEST/$target (from $name)"
 }
 
-PAGE="$(wget --quiet --timeout=15 --tries=3 --output-document=- "$URL")" || die "Could not load listing: $URL"
+PAGE="$(wget --no-check-certificate --timeout=15 --tries=3 --output-document=- "$URL")" || die "Could not load listing: $URL"
 
 # Pull out each link target and keep only the file name.
 FILES="$(printf '%s\n' "$PAGE" \
