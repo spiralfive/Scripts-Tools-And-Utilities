@@ -64,11 +64,11 @@ NEWEST="$(printf '%s\n' "$FILES" \
 [ -n "$NEWEST" ] || die "No backup-*.tar.gz files found at $URL"
 
 # Always saved under the same name, replacing the previous copy.
-download "$NEWEST" backup.tar.gz
+download "$NEWEST" backup-latest.tar.gz
 
 # Text files keep the same name each day, so always refresh them.
 while IFS= read -r name; do
-    if [[ "$name" == *.txt ]]; then
+    if [[ "$name" == *.conf ]]; then
         download "$name"
     fi
 done <<< "$FILES"
