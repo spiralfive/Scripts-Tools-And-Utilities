@@ -40,7 +40,7 @@ trap '[ -z "$TMP" ] || rm -f "$TMP"' EXIT
 # Download to a temporary file first, so that a failed transfer never
 # leaves a partial file or overwrites a good one.
 download() {
-    local name="$1"
+    local name="$1" target="${2:-$1}"
     TMP="$(mktemp "$DEST/.download.XXXXXX")"
     fetch --remote-time --output "$TMP" "$URL$name" || die "Download failed: $name"
     [ -s "$TMP" ] || die "Downloaded file is empty: $name"
@@ -48,9 +48,9 @@ download() {
         gzip -t "$TMP" || die "Downloaded archive is corrupt: $name"
     fi
     chmod 644 "$TMP"
-    mv -f "$TMP" "$DEST/$name"
+    mv -f "$TMP" "$DEST/$target"
     TMP=""
-    echo "Saved: $DEST/$name"
+    echo "Saved: $DEST/$target (from $name)"
 }
 
 PAGE="$(fetch "$URL")" || die "Could not load listing: $URL"
@@ -68,11 +68,8 @@ NEWEST="$(printf '%s\n' "$FILES" \
 
 [ -n "$NEWEST" ] || die "No backup-*.tar.gz files found at $URL"
 
-if [ -s "$DEST/$NEWEST" ]; then
-    echo "Already have newest backup: $NEWEST"
-else
-    download "$NEWEST"
-fi
+# Always saved under the same name, replacing the previous copy.
+download "$NEWEST" backup.tar.gz
 
 # Text files keep the same name each day, so always refresh them.
 while IFS= read -r name; do
