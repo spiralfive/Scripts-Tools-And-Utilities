@@ -652,6 +652,18 @@ uci set wireless.radio1.txpower='29'
 uci set wireless.radio1.htmode='HE20'
 uci set wireless.radio1.legacy_rates='1'
 
+uci set wireless.default_radio1.dtim_period='3'
+uci set wireless.default_radio1.skip_inactivity_poll='1'
+uci set wireless.default_radio1.disassoc_low_ack='0'
+
+uci set wireless.radio0.country='US'
+uci set wireless.radio1.country='US'
+uci set wireless.iot_radio1.isolate='1'
+
+uci set wireless.radio0.channel='auto'
+uci set wireless.radio1.channel='auto'
+
+
 # Optional: add the mwan3 failover notification script.
 if [ "$USE_MWAN3" = "y" ]; then
 INSTALL_MWAN3_NOTIFY="${INSTALL_MWAN3_NOTIFY:-n}"
