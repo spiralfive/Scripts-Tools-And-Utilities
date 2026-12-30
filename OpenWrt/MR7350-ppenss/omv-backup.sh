@@ -20,7 +20,7 @@ case "$SUBDIR" in
     ""|/*|*..*) die "Subfolder must be a relative path without '..'" ;;
 esac
 
-command -v curl >/dev/null || die "curl is not installed (apt install curl)"
+command -v wget >/dev/null || die "wget is not installed (apt install wget)"
 
 # Not created automatically: if the data disk isn't mounted, we don't
 # want to fill up the system drive instead.
@@ -30,8 +30,7 @@ DEST="$BASE_DIR/$SUBDIR"
 mkdir -p "$DEST"
 
 fetch() {
-    curl --fail --silent --show-error --location \
-         --connect-timeout 15 --max-time 300 --retry 3 "$@"
+    wget --quiet --timeout=15 --tries=3 "$@"
 }
 
 TMP=""
@@ -42,7 +41,7 @@ trap '[ -z "$TMP" ] || rm -f "$TMP"' EXIT
 download() {
     local name="$1" target="${2:-$1}"
     TMP="$(mktemp "$DEST/.download.XXXXXX")"
-    fetch --remote-time --output "$TMP" "$URL$name" || die "Download failed: $name"
+    fetch --output-document="$TMP" "$URL$name" || die "Download failed: $name"
     [ -s "$TMP" ] || die "Downloaded file is empty: $name"
     if [[ "$name" == *.tar.gz ]]; then
         gzip -t "$TMP" || die "Downloaded archive is corrupt: $name"
@@ -53,7 +52,7 @@ download() {
     echo "Saved: $DEST/$target (from $name)"
 }
 
-PAGE="$(fetch "$URL")" || die "Could not load listing: $URL"
+PAGE="$(fetch --output-document=- "$URL")" || die "Could not load listing: $URL"
 
 # Pull out each link target and keep only the file name.
 FILES="$(printf '%s\n' "$PAGE" \
